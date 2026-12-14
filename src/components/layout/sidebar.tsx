@@ -44,6 +44,7 @@ const NAV_GROUPS: NavGroupDefinition[] = [
       "/finance",
       "/tithes",
       "/donations",
+      "/expenses",
       "/analytics",
     ],
   },

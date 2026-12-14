@@ -6,6 +6,7 @@ import {
   Wallet,
   HeartHandshake,
   Coins,
+  Receipt,
   BookOpenCheck,
   CalendarDays,
   Megaphone,
@@ -65,6 +66,12 @@ export const SIDEBAR_NAV: NavItem[] = [
     title: "Tithes",
     href: "/tithes",
     icon: Coins,
+    roles: ["administrator", "pastor", "secretary"],
+  },
+  {
+    title: "Expenses",
+    href: "/expenses",
+    icon: Receipt,
     roles: ["administrator", "pastor", "secretary"],
   },
   {

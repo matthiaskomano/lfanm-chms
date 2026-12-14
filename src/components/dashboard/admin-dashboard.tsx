@@ -13,7 +13,9 @@ import {
   FileText,
   History,
   Landmark,
+  Receipt,
   Shield,
+  TrendingDown,
   TrendingUp,
   Users,
   Wallet,
@@ -37,6 +39,7 @@ interface FinancialTotals {
   tithes: number;
   donations: number;
   expenditure: number;
+  grossIncome: number;
   totalIncome: number;
   balance: number;
 }
@@ -88,7 +91,7 @@ function extractFinancialTotals(
   ) as Record<string, unknown>;
 
   const suffix = `_${lowerKey}`;
-  const sources = currency === "USD" ? [bucket, root] : [bucket, root];
+  const sources = [bucket, root];
 
   const offerings =
     pickNumber(sources, [
@@ -128,24 +131,24 @@ function extractFinancialTotals(
     ...(currency === "USD" ? ["totalIncome", "income"] : []),
   ]);
 
-  const totalIncome =
+  const grossIncome =
     explicitIncome !== undefined
       ? explicitIncome
       : offerings + tithes + donations;
 
-  const explicitBalance = pickNumber(sources, [
-    `balance${suffix}`,
-    `net_balance${suffix}`,
-    `available_balance${suffix}`,
-    ...(currency === "USD" ? ["balance", "netBalance", "availableBalance"] : []),
-  ]);
+  // Deduct expenses directly from total income and balance
+  const totalIncome = grossIncome - expenditure;
+  const balance = grossIncome - expenditure;
 
-  const balance =
-    explicitBalance !== undefined
-      ? explicitBalance
-      : totalIncome - expenditure;
-
-  return { offerings, tithes, donations, expenditure, totalIncome, balance };
+  return {
+    offerings,
+    tithes,
+    donations,
+    expenditure,
+    grossIncome,
+    totalIncome,
+    balance,
+  };
 }
 
 function formatModuleLabel(recordType: string) {
@@ -158,10 +161,18 @@ function formatModuleLabel(recordType: string) {
 
 function getActionBadgeStyle(action: string) {
   const normalized = action.toLowerCase();
-  if (normalized.includes("delete") || normalized.includes("reject") || normalized.includes("revers")) {
+  if (
+    normalized.includes("delete") ||
+    normalized.includes("reject") ||
+    normalized.includes("revers")
+  ) {
     return "border-rose-200 bg-rose-50 text-rose-700";
   }
-  if (normalized.includes("approve") || normalized.includes("create") || normalized.includes("insert")) {
+  if (
+    normalized.includes("approve") ||
+    normalized.includes("create") ||
+    normalized.includes("insert")
+  ) {
     return "border-emerald-200 bg-emerald-50 text-[#186043]";
   }
   if (normalized.includes("update") || normalized.includes("edit")) {
@@ -195,7 +206,7 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
       ? Math.round((data.activeMembers / data.totalMembers) * 100)
       : 0;
 
-  const hasIncome = fin.totalIncome > 0;
+  const hasIncome = fin.grossIncome > 0;
   const financeChartData = hasIncome
     ? [
         {
@@ -217,7 +228,7 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
     : [{ name: "No income recorded", value: 1, color: "#E2E8F0" }];
 
   const getShare = (amount: number) =>
-    hasIncome ? `${Math.round((amount / fin.totalIncome) * 100)}%` : "0%";
+    hasIncome ? `${Math.round((amount / fin.grossIncome) * 100)}%` : "0%";
 
   const kpiCards = [
     {
@@ -228,6 +239,7 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
       href: "/membership",
       icon: Users,
       iconBg: "bg-sky-50 text-[#123B6D]",
+      isExpense: false,
     },
     {
       title: "Weekly Attendance",
@@ -237,20 +249,35 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
       href: "/attendance",
       icon: CalendarCheck,
       iconBg: "bg-emerald-50 text-[#2E8B57]",
+      isExpense: false,
     },
     {
       title: `Total Income (${currency})`,
       value: formatCurrency(fin.totalIncome, currency),
-      meta: "Offerings, tithes & donations",
-      metaTone: "text-[#1D548B]",
+      meta:
+        fin.expenditure > 0
+          ? `Gross ${formatCurrency(fin.grossIncome, currency)} less expenses`
+          : "Offerings, tithes & donations",
+      metaTone: fin.totalIncome >= 0 ? "text-[#1D548B]" : "text-rose-600",
       href: "/finance",
       icon: Landmark,
       iconBg: "bg-indigo-50 text-indigo-600",
+      isExpense: false,
+    },
+    {
+      title: `Total Expenses (${currency})`,
+      value: formatCurrency(fin.expenditure, currency),
+      meta: "Deducted from total income",
+      metaTone: "text-rose-600",
+      href: "/expenses",
+      icon: Receipt,
+      iconBg: "bg-rose-50 text-rose-600",
+      isExpense: true,
     },
     {
       title: `Available Balance (${currency})`,
       value: formatCurrency(fin.balance, currency),
-      meta: `After ${formatCurrency(fin.expenditure, currency)} expenditure`,
+      meta: `After ${formatCurrency(fin.expenditure, currency)} expenses`,
       metaTone: fin.balance >= 0 ? "text-[#2E8B57]" : "text-rose-600",
       href: "/finance",
       icon: Wallet,
@@ -258,6 +285,7 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
         fin.balance >= 0
           ? "bg-emerald-50 text-[#2E8B57]"
           : "bg-rose-50 text-rose-600",
+      isExpense: false,
     },
   ];
 
@@ -323,8 +351,8 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
         </div>
       </section>
 
-      {/* 4 Primary KPI Cards */}
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* 5 Primary KPI Cards (Includes Total Expenses) */}
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {kpiCards.map((item) => {
           const Icon = item.icon;
           return (
@@ -346,13 +374,21 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
                 <p className="text-xs font-medium text-slate-500">
                   {item.title}
                 </p>
-                <p className="mt-1 text-2xl font-bold tracking-tight text-[#0D2B4E]">
+                <p
+                  className={`mt-1 text-2xl font-bold tracking-tight ${
+                    item.isExpense ? "text-rose-600" : "text-[#0D2B4E]"
+                  }`}
+                >
                   {item.value}
                 </p>
                 <p
                   className={`mt-1.5 flex items-center gap-1 text-xs font-semibold ${item.metaTone}`}
                 >
-                  <TrendingUp className="h-3.5 w-3.5 shrink-0" />
+                  {item.isExpense ? (
+                    <TrendingDown className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <TrendingUp className="h-3.5 w-3.5 shrink-0" />
+                  )}
                   <span className="truncate">{item.meta}</span>
                 </p>
               </div>
@@ -437,7 +473,7 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
                 </ResponsiveContainer>
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
                   <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                    Income
+                    Net Income
                   </span>
                   <span className="mt-0.5 text-sm font-bold text-[#0D2B4E]">
                     {formatCurrency(fin.totalIncome, currency)}
@@ -488,23 +524,40 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
                   </div>
                 ))}
 
-                <div className="flex items-center justify-between gap-2 px-3 pt-1 text-xs">
-                  <span className="font-medium text-slate-500">
-                    Expenditure
+                <Link
+                  href="/expenses"
+                  className="flex items-center justify-between gap-2 rounded-lg bg-rose-50/70 px-3 py-2 text-xs transition-colors hover:bg-rose-50"
+                >
+                  <span className="font-semibold text-rose-700">
+                    Total Expenses
                   </span>
-                  <span className="font-semibold text-rose-600">
+                  <span className="font-bold text-rose-600">
                     -{formatCurrency(fin.expenditure, currency)}
                   </span>
-                </div>
+                </Link>
               </div>
             </div>
 
             {/* Balance Footer Banner */}
-            <div className="flex items-center justify-between rounded-xl border border-emerald-200/70 bg-[#E9F7EF] px-4 py-3">
-              <span className="text-xs font-semibold text-[#186043]">
+            <div
+              className={`flex items-center justify-between rounded-xl border px-4 py-3 ${
+                fin.balance >= 0
+                  ? "border-emerald-200/70 bg-[#E9F7EF]"
+                  : "border-rose-200 bg-rose-50"
+              }`}
+            >
+              <span
+                className={`text-xs font-semibold ${
+                  fin.balance >= 0 ? "text-[#186043]" : "text-rose-700"
+                }`}
+              >
                 Available Balance ({currency})
               </span>
-              <span className="text-base font-bold text-[#186043]">
+              <span
+                className={`text-base font-bold ${
+                  fin.balance >= 0 ? "text-[#186043]" : "text-rose-700"
+                }`}
+              >
                 {formatCurrency(fin.balance, currency)}
               </span>
             </div>

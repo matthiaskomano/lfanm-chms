@@ -119,6 +119,7 @@ export async function getDashboardData(
     reportsRes,
     eventsRes,
     financeRes,
+    expensesRes,
     recentMembersRes,
     auditRes,
   ] = await Promise.all([
@@ -155,6 +156,10 @@ export async function getDashboardData(
       .order("event_date", { ascending: true })
       .limit(5),
     supabase.rpc("get_church_financial_summary"),
+    supabase
+      .from("expenses")
+      .select("amount, currency")
+      .eq("church_id", churchId),
     supabase
       .from("members")
       .select("id, member_code, first_name, last_name, status, created_at")
@@ -216,7 +221,27 @@ export async function getDashboardData(
     ? financeRes.data[0]
     : financeRes.data;
 
-  const financialSummary: FinancialSummary = rawFin
+  // Sum recorded expenses from the dedicated expenses table
+  const expenseRows = (
+    !expensesRes.error && Array.isArray(expensesRes.data)
+      ? expensesRes.data
+      : []
+  ) as Array<{ amount: number | string; currency: string | null }>;
+
+  let tableExpensesUsd = 0;
+  let tableExpensesLrd = 0;
+
+  for (const row of expenseRows) {
+    const amt = Number(row.amount ?? 0);
+    if (Number.isNaN(amt)) continue;
+    if ((row.currency ?? "USD").toUpperCase() === "LRD") {
+      tableExpensesLrd += amt;
+    } else {
+      tableExpensesUsd += amt;
+    }
+  }
+
+  const baseFin: FinancialSummary = rawFin
     ? {
         offerings_lrd: Number(rawFin.offerings_lrd ?? 0),
         offerings_usd: Number(rawFin.offerings_usd ?? 0),
@@ -231,7 +256,18 @@ export async function getDashboardData(
         balance_lrd: Number(rawFin.balance_lrd ?? 0),
         balance_usd: Number(rawFin.balance_usd ?? 0),
       }
-    : EMPTY_FINANCE;
+    : { ...EMPTY_FINANCE };
+
+  const expenditure_usd = baseFin.expenditure_usd + tableExpensesUsd;
+  const expenditure_lrd = baseFin.expenditure_lrd + tableExpensesLrd;
+
+  const financialSummary: FinancialSummary = {
+    ...baseFin,
+    expenditure_usd,
+    expenditure_lrd,
+    balance_usd: baseFin.total_income_usd - expenditure_usd,
+    balance_lrd: baseFin.total_income_lrd - expenditure_lrd,
+  };
 
   const rawAudits = (auditRes.data ?? []) as Array<{
     id: string;
