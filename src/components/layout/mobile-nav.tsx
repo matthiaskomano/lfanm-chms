@@ -31,7 +31,7 @@ export function MobileNav({ role }: { role: UserRole }) {
 
       <SheetContent
         side="left"
-        className="w-72 max-w-[85vw] border-r border-white/10 bg-[#0D2B4E] p-0 text-white shadow-2xl [&>button]:right-4 [&>button]:top-4 [&>button]:rounded-lg [&>button]:text-sky-100/80 [&>button]:transition-colors [&>button]:hover:bg-white/10 [&>button]:hover:text-white"
+        className="w-[248px] max-w-[72vw] border-r border-white/10 bg-[#0D2B4E] p-0 text-white shadow-2xl [&>button]:right-3 [&>button]:top-3 [&>button]:rounded-lg [&>button]:text-sky-100/80 [&>button]:transition-colors [&>button]:hover:bg-white/10 [&>button]:hover:text-white"
       >
         <SheetTitle className="sr-only">
           Life for All Nations Ministry Navigation

@@ -85,13 +85,13 @@ export function Sidebar({ role, onNavigate }: SidebarProps) {
   return (
     <aside className="flex h-full flex-col border-r border-white/10 bg-gradient-to-b from-[#0A2240] via-[#0D2B4E] to-[#081D38] text-white">
       {/* Church Logo & Ministry Identity */}
-      <div className="border-b border-white/10 px-4 pt-6 pb-5">
+      <div className="border-b border-white/10 px-3.5 py-4 lg:px-4 lg:pt-6 lg:pb-5">
         <Link
           href="/dashboard"
           onClick={onNavigate}
           className="group flex flex-col items-center text-center"
         >
-          <div className="mb-3 flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border-2 border-emerald-300/40 bg-white shadow-lg ring-4 ring-white/5 transition-transform group-hover:scale-[1.03]">
+          <div className="mb-2 flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border-2 border-emerald-300/40 bg-white shadow-lg ring-4 ring-white/5 transition-transform group-hover:scale-[1.03] lg:mb-3 lg:h-16 lg:w-16">
             {!logoError ? (
               <img
                 src="/logo.png"
@@ -100,20 +100,20 @@ export function Sidebar({ role, onNavigate }: SidebarProps) {
                 onError={() => setLogoError(true)}
               />
             ) : (
-              <Shield className="h-8 w-8 text-[#0D2B4E]" />
+              <Shield className="h-6 w-6 text-[#0D2B4E] lg:h-8 lg:w-8" />
             )}
           </div>
 
-          <p className="text-sm font-bold leading-snug tracking-tight text-white">
+          <p className="text-[13px] font-bold leading-snug tracking-tight text-white lg:text-sm">
             Life for All Nations
             <br />
             Ministry
           </p>
-          <p className="mt-1 text-[11px] font-medium text-sky-200/75">
+          <p className="mt-0.5 text-[10px] font-medium text-sky-200/75 lg:mt-1 lg:text-[11px]">
             Word of Life Victory Center
           </p>
 
-          <span className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-[#2E8B57]/20 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-emerald-200 uppercase">
+          <span className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-[#2E8B57]/20 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-emerald-200 uppercase lg:mt-2.5">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             {roleLabel}
           </span>
@@ -123,11 +123,11 @@ export function Sidebar({ role, onNavigate }: SidebarProps) {
       {/* Grouped Navigation Links */}
       <nav
         aria-label="Main navigation"
-        className="flex-1 space-y-5 overflow-y-auto px-3 py-4"
+        className="flex-1 space-y-3.5 overflow-y-auto px-2.5 py-3 lg:space-y-5 lg:px-3 lg:py-4"
       >
         {groupedNav.map((group) => (
-          <div key={group.id} className="space-y-1">
-            <p className="px-3 pb-1 text-[10px] font-semibold tracking-[0.14em] text-sky-200/50 uppercase">
+          <div key={group.id} className="space-y-0.5 lg:space-y-1">
+            <p className="px-2.5 pb-0.5 text-[10px] font-semibold tracking-[0.14em] text-sky-200/50 uppercase lg:px-3 lg:pb-1">
               {group.label}
             </p>
 
@@ -145,7 +145,7 @@ export function Sidebar({ role, onNavigate }: SidebarProps) {
                   onClick={onNavigate}
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-all",
+                    "group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-all lg:gap-3 lg:px-3 lg:py-2.5",
                     isActive
                       ? "bg-[#2E8B57] text-white shadow-[0_4px_12px_rgba(46,139,87,0.35)]"
                       : "text-slate-200/85 hover:bg-white/10 hover:text-white"
@@ -153,13 +153,13 @@ export function Sidebar({ role, onNavigate }: SidebarProps) {
                 >
                   <span
                     className={cn(
-                      "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors",
+                      "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition-colors lg:h-7 lg:w-7",
                       isActive
                         ? "bg-white/15 text-white"
                         : "bg-white/5 text-sky-200/80 group-hover:bg-white/10 group-hover:text-white"
                     )}
                   >
-                    <Icon className="h-4 w-4 shrink-0" />
+                    <Icon className="h-3.5 w-3.5 shrink-0 lg:h-4 lg:w-4" />
                   </span>
 
                   <span className="min-w-0 flex-1 truncate">{item.title}</span>
@@ -175,7 +175,7 @@ export function Sidebar({ role, onNavigate }: SidebarProps) {
       </nav>
 
       {/* Version Footer Bar */}
-      <div className="border-t border-white/10 bg-[#071A33]/90 px-4 py-3">
+      <div className="border-t border-white/10 bg-[#071A33]/90 px-3.5 py-2.5 lg:px-4 lg:py-3">
         <div className="flex items-center justify-between text-[11px] font-medium text-sky-200/75">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-[#2E8B57]" />
