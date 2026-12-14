@@ -1,18 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { endOfWeek, format, parseISO, startOfWeek } from "date-fns";
+import { toast } from "sonner";
 import {
   ArrowRight,
   ArrowUpRight,
+  Building2,
   CalendarCheck,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
   Clock,
   FileText,
+  Globe,
   History,
   Landmark,
+  Loader2,
+  MapPin,
   Receipt,
   Shield,
   TrendingDown,
@@ -21,6 +28,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
+import { setActiveBranchAction } from "@/app/actions/branch-context";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -33,6 +41,24 @@ import type { DashboardData } from "@/lib/dashboard/queries";
 import { AttendanceChart } from "./attendance-chart";
 
 type CurrencyCode = "USD" | "LRD";
+
+export interface AdminBranchOption {
+  id: string;
+  name: string;
+  branch_name: string | null;
+  branch_code: string;
+  location?: string | null;
+  logo_url?: string | null;
+  status: "active" | "inactive";
+  is_headquarters?: boolean;
+}
+
+interface AdminDashboardProps {
+  data: DashboardData;
+  selectedChurchId?: string | null;
+  activeChurch?: AdminBranchOption | null;
+  branches?: AdminBranchOption[];
+}
 
 interface FinancialTotals {
   offerings: number;
@@ -136,7 +162,6 @@ function extractFinancialTotals(
       ? explicitIncome
       : offerings + tithes + donations;
 
-  // Deduct expenses directly from total income and balance
   const totalIncome = grossIncome - expenditure;
   const balance = grossIncome - expenditure;
 
@@ -187,8 +212,15 @@ const DONUT_COLORS = {
   donations: "#F59E0B",
 };
 
-export function AdminDashboard({ data }: { data: DashboardData }) {
-  const [logoError, setLogoError] = useState(false);
+export function AdminDashboard({
+  data,
+  selectedChurchId = null,
+  activeChurch = null,
+  branches = [],
+}: AdminDashboardProps) {
+  const router = useRouter();
+  const [isSwitching, startTransition] = useTransition();
+  const [failedLogoSrcs, setFailedLogoSrcs] = useState<string[]>([]);
   const [bannerError, setBannerError] = useState(false);
   const [currency, setCurrency] = useState<CurrencyCode>("USD");
 
@@ -199,6 +231,32 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
     weekEnd,
     "MMM d, yyyy"
   )}`;
+
+  const isAllChurches = !selectedChurchId || !activeChurch;
+  const activeBranchesCount = branches.filter(
+    (b) => b.status === "active"
+  ).length;
+
+  const primaryLogo = activeChurch?.logo_url?.trim() || "/logo.png";
+  const activeLogoSrc = !failedLogoSrcs.includes(primaryLogo)
+    ? primaryLogo
+    : !failedLogoSrcs.includes("/logo.png")
+      ? "/logo.png"
+      : null;
+
+  const handleSelectBranch = (nextBranchId: string) => {
+    startTransition(async () => {
+      const res = await setActiveBranchAction(nextBranchId);
+      if (res?.error) {
+        toast.error(res.error);
+        return;
+      }
+      if (res?.success) {
+        router.push("/dashboard");
+        router.refresh();
+      }
+    });
+  };
 
   const fin = extractFinancialTotals(data.financialSummary, currency);
   const activeRate =
@@ -232,7 +290,26 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
 
   const kpiCards = [
     {
-      title: "Total Members",
+      title: isAllChurches ? "Registered Branches" : "Branch Scope",
+      value: isAllChurches
+        ? branches.length.toLocaleString()
+        : activeChurch.branch_code,
+      meta: isAllChurches
+        ? `${activeBranchesCount} active across ministry`
+        : activeChurch.status === "active"
+          ? "Active church branch"
+          : "Inactive church branch",
+      metaTone:
+        isAllChurches || activeChurch.status === "active"
+          ? "text-[#2E8B57]"
+          : "text-amber-600",
+      href: "/branches",
+      icon: Building2,
+      iconBg: "bg-[#0D2B4E]/10 text-[#0D2B4E]",
+      isExpense: false,
+    },
+    {
+      title: isAllChurches ? "Total Members (All)" : "Branch Members",
       value: data.totalMembers.toLocaleString(),
       meta: `${data.activeMembers.toLocaleString()} active (${activeRate}%)`,
       metaTone: "text-[#2E8B57]",
@@ -291,12 +368,90 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
 
   return (
     <div className="space-y-6">
-      {/* Ministry Hero Banner */}
+      {/* Prominent Central Admin Branch Selector Bar */}
+      <section className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_2px_10px_rgba(13,43,78,0.04)] sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+              isAllChurches
+                ? "bg-[#0D2B4E] text-white"
+                : "bg-[#2E8B57] text-white"
+            }`}
+          >
+            {isAllChurches ? (
+              <Globe className="h-5 w-5" />
+            ) : (
+              <Building2 className="h-5 w-5" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Active Dashboard Scope
+            </p>
+            <p className="truncate text-sm font-bold text-[#0D2B4E]">
+              {isAllChurches
+                ? `Consolidated View · All Churches (${branches.length})`
+                : `${activeChurch.branch_name || activeChurch.name} (${activeChurch.branch_code})`}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {branches.length > 0 && (
+            <div className="relative flex flex-1 items-center sm:flex-initial">
+              {isSwitching ? (
+                <Loader2 className="pointer-events-none absolute left-3 h-4 w-4 animate-spin text-[#2E8B57]" />
+              ) : (
+                <Building2 className="pointer-events-none absolute left-3 h-4 w-4 text-[#2E8B57]" />
+              )}
+              <select
+                aria-label="Filter dashboard by church branch"
+                disabled={isSwitching}
+                value={selectedChurchId ?? "all"}
+                onChange={(e) => handleSelectBranch(e.target.value)}
+                className="h-10 w-full cursor-pointer appearance-none rounded-xl border border-slate-200 bg-slate-50/80 pl-9 pr-9 text-xs font-semibold text-[#0D2B4E] outline-none transition-colors hover:border-[#2E8B57] focus:border-[#2E8B57] focus:bg-white disabled:opacity-60 sm:w-64"
+              >
+                <option value="all">
+                  All Churches — Consolidated ({branches.length})
+                </option>
+                {branches.map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.branch_name || branch.name} ({branch.branch_code})
+                    {branch.status === "inactive" ? " · Inactive" : ""}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 h-4 w-4 text-slate-400" />
+            </div>
+          )}
+
+          {!isAllChurches && (
+            <button
+              type="button"
+              disabled={isSwitching}
+              onClick={() => handleSelectBranch("all")}
+              className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-[#0D2B4E] transition-colors hover:border-[#0D2B4E] hover:bg-slate-50"
+            >
+              View All Churches
+            </button>
+          )}
+
+          <Link
+            href="/branches"
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0D2B4E] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#123B6D]"
+          >
+            <Building2 className="h-3.5 w-3.5" />
+            <span>Manage Branches</span>
+          </Link>
+        </div>
+      </section>
+
+      {/* Dynamic Ministry / Branch Hero Banner */}
       <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#0A2547] via-[#123B6D] to-[#1D548B] px-5 py-6 text-white shadow-md sm:px-7">
         {!bannerError && (
           <img
             src="/church-banner.jpg"
-            alt="Word of Life Victory Center"
+            alt="Life for All Nations Ministry"
             onError={() => setBannerError(true)}
             className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-1/2 object-cover opacity-25 mix-blend-luminosity md:block"
           />
@@ -307,12 +462,18 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
         <div className="relative z-10 flex flex-col items-start justify-between gap-5 lg:flex-row lg:items-center">
           <div className="flex items-center gap-4 sm:gap-5">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white/40 bg-white shadow-lg sm:h-20 sm:w-20">
-              {!logoError ? (
+              {activeLogoSrc ? (
                 <img
-                  src="/logo.png"
-                  alt="Life for All Nations Ministry"
+                  src={activeLogoSrc}
+                  alt={activeChurch?.name ?? "Life for All Nations Ministry"}
                   className="h-full w-full object-cover"
-                  onError={() => setLogoError(true)}
+                  onError={() =>
+                    setFailedLogoSrcs((prev) =>
+                      prev.includes(activeLogoSrc)
+                        ? prev
+                        : [...prev, activeLogoSrc]
+                    )
+                  }
                 />
               ) : (
                 <Shield className="h-9 w-9 text-[#0D2B4E]" />
@@ -322,13 +483,21 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
             <div className="min-w-0">
               <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/30 bg-[#2E8B57]/25 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
-                Word of Life Victory Center
+                {isAllChurches
+                  ? `Central Administration · ${activeBranchesCount} Active Branches`
+                  : `${activeChurch.branch_code} · ${activeChurch.is_headquarters ? "Headquarters" : "Church Branch"}`}
               </div>
               <h2 className="mt-1.5 text-xl font-bold tracking-tight text-white sm:text-2xl">
-                Life for All Nations Ministry
+                {isAllChurches
+                  ? "Life for All Nations Ministry"
+                  : activeChurch.name}
               </h2>
               <p className="mt-0.5 text-xs italic text-sky-100/90 sm:text-sm">
-                Together in Faith, Growing in Christ · Ganta, Nimba County
+                {isAllChurches
+                  ? "Ministry-Wide Consolidated Dashboard · Together in Faith, Growing in Christ"
+                  : activeChurch.location
+                    ? `${activeChurch.branch_name ? `${activeChurch.branch_name} · ` : ""}${activeChurch.location}`
+                    : "Individual Branch Operational Overview"}
               </p>
             </div>
           </div>
@@ -351,8 +520,8 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
         </div>
       </section>
 
-      {/* 5 Primary KPI Cards (Includes Total Expenses) */}
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      {/* 6 Primary KPI Cards */}
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {kpiCards.map((item) => {
           const Icon = item.icon;
           return (
@@ -399,12 +568,10 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
 
       {/* Analytics Row: Weekly Attendance Trend + Recharts Financial Summary */}
       <section className="grid gap-5 lg:grid-cols-12">
-        {/* Weekly Attendance Trend */}
         <div className="min-w-0 lg:col-span-7">
           <AttendanceChart data={data.attendanceTrend} />
         </div>
 
-        {/* Financial Summary (Recharts Donut) */}
         <Card className="flex flex-col justify-between rounded-2xl border-slate-200/80 bg-white shadow-[0_2px_10px_rgba(13,43,78,0.04)] lg:col-span-5">
           <CardHeader className="flex flex-row items-start justify-between gap-3 pb-2">
             <div>
@@ -412,11 +579,12 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
                 Financial Summary
               </CardTitle>
               <CardDescription className="text-xs text-slate-500">
-                Approved income breakdown &amp; net balance
+                {isAllChurches
+                  ? "Consolidated approved income & net balance"
+                  : `${activeChurch.branch_name || activeChurch.name} income & net balance`}
               </CardDescription>
             </div>
 
-            {/* USD / LRD Switcher */}
             <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold">
               {(["USD", "LRD"] as const).map((code) => (
                 <button
@@ -437,7 +605,6 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
 
           <CardContent className="flex flex-1 flex-col justify-between gap-5 pt-2">
             <div className="flex flex-col items-center gap-5 sm:flex-row">
-              {/* Recharts Donut */}
               <div className="relative h-44 w-44 shrink-0">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
@@ -481,7 +648,6 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
                 </div>
               </div>
 
-              {/* Breakdown Legend */}
               <div className="w-full flex-1 space-y-2.5 text-xs">
                 {[
                   {
@@ -538,7 +704,6 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
               </div>
             </div>
 
-            {/* Balance Footer Banner */}
             <div
               className={`flex items-center justify-between rounded-xl border px-4 py-3 ${
                 fin.balance >= 0
@@ -565,9 +730,90 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
         </Card>
       </section>
 
+      {/* Branch Network Quick-Switch Directory (Shown in All Churches View) */}
+      {isAllChurches && branches.length > 0 && (
+        <Card className="rounded-2xl border-slate-200/80 bg-white shadow-[0_2px_10px_rgba(13,43,78,0.04)]">
+          <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0D2B4E] text-white">
+                <Building2 className="h-4 w-4" />
+              </div>
+              <div>
+                <CardTitle className="text-base font-bold text-[#0D2B4E]">
+                  Registered Church Branches
+                </CardTitle>
+                <CardDescription className="text-xs text-slate-500">
+                  Select any branch to inspect its dedicated attendance,
+                  finances, and reports
+                </CardDescription>
+              </div>
+            </div>
+            <Link
+              href="/branches"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#2E8B57] hover:underline"
+            >
+              <span>All Branches</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </CardHeader>
+
+          <CardContent className="pt-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {branches.map((branch) => (
+                <button
+                  key={branch.id}
+                  type="button"
+                  disabled={isSwitching}
+                  onClick={() => handleSelectBranch(branch.id)}
+                  className="group flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 text-left transition-all hover:border-[#2E8B57] hover:bg-emerald-50/30 disabled:opacity-60"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-sm font-bold text-[#0D2B4E]">
+                        {branch.branch_name || branch.name}
+                      </span>
+                      {branch.is_headquarters && (
+                        <Badge className="bg-[#0D2B4E] px-1.5 py-0 text-[10px] text-white">
+                          HQ
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+                      <span className="font-mono font-semibold text-[#123B6D]">
+                        {branch.branch_code}
+                      </span>
+                      {branch.location && (
+                        <>
+                          <span>·</span>
+                          <MapPin className="h-3 w-3 shrink-0 text-[#2E8B57]" />
+                          <span className="truncate">{branch.location}</span>
+                        </>
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Badge
+                      variant="outline"
+                      className={
+                        branch.status === "active"
+                          ? "border-emerald-200 bg-emerald-50 text-[10px] text-[#186043]"
+                          : "border-slate-200 bg-slate-100 text-[10px] text-slate-500"
+                      }
+                    >
+                      {branch.status}
+                    </Badge>
+                    <ArrowRight className="h-4 w-4 text-slate-300 transition-colors group-hover:text-[#2E8B57]" />
+                  </div>
+                </button>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Operations Row: Pending Report Approvals + Upcoming Events */}
       <section className="grid gap-5 lg:grid-cols-12">
-        {/* Pending Report Approvals */}
         <Card className="flex flex-col justify-between rounded-2xl border-slate-200/80 bg-white shadow-[0_2px_10px_rgba(13,43,78,0.04)] lg:col-span-4">
           <CardHeader className="flex flex-row items-center justify-between pb-3">
             <div>
@@ -575,7 +821,9 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
                 Pending Report Approvals
               </CardTitle>
               <CardDescription className="text-xs text-slate-500">
-                Weekly reports awaiting review
+                {isAllChurches
+                  ? "Weekly reports awaiting review across branches"
+                  : "Weekly reports awaiting review in this branch"}
               </CardDescription>
             </div>
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
@@ -605,8 +853,8 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
                 {data.reportCounts.pendingApproval === 0
                   ? "All submitted reports are reviewed"
                   : data.reportCounts.pendingApproval === 1
-                    ? "Report awaiting administrative sign-off"
-                    : "Reports awaiting administrative sign-off"}
+                    ? "Report awaiting sign-off"
+                    : "Reports awaiting sign-off"}
               </p>
             </div>
 
@@ -620,7 +868,6 @@ export function AdminDashboard({ data }: { data: DashboardData }) {
           </CardContent>
         </Card>
 
-        {/* Upcoming Events */}
         <Card className="flex flex-col rounded-2xl border-slate-200/80 bg-white shadow-[0_2px_10px_rgba(13,43,78,0.04)] lg:col-span-8">
           <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-slate-100 pb-4">
             <div>

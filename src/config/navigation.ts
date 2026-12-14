@@ -11,6 +11,7 @@ import {
   CalendarDays,
   Megaphone,
   BarChart3,
+  Building2,
   ShieldCheck,
   History,
   Settings,
@@ -97,6 +98,12 @@ export const SIDEBAR_NAV: NavItem[] = [
     href: "/analytics",
     icon: BarChart3,
     roles: ["administrator", "pastor"],
+  },
+  {
+    title: "Church Branches",
+    href: "/branches",
+    icon: Building2,
+    roles: ["administrator"],
   },
   {
     title: "Users & Roles",

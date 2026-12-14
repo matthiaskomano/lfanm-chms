@@ -11,6 +11,9 @@ import { ROLE_LABELS, type UserRole } from "@/types/auth";
 interface SidebarProps {
   role: UserRole;
   onNavigate?: () => void;
+  ministryName?: string;
+  branchName?: string | null;
+  branchLogoUrl?: string | null;
 }
 
 interface NavGroupDefinition {
@@ -51,15 +54,33 @@ const NAV_GROUPS: NavGroupDefinition[] = [
   {
     id: "administration",
     label: "Administration",
-    routes: ["/users", "/audit-logs", "/settings"],
+    routes: ["/branches", "/users", "/audit-logs", "/settings"],
   },
 ];
 
-export function Sidebar({ role, onNavigate }: SidebarProps) {
+export function Sidebar({
+  role,
+  onNavigate,
+  ministryName = "Life for All Nations Ministry",
+  branchName = "Word of Life Victory Center",
+  branchLogoUrl,
+}: SidebarProps) {
   const pathname = usePathname();
   const navItems = getNavForRole(role);
   const roleLabel = ROLE_LABELS[role];
-  const [logoError, setLogoError] = useState(false);
+
+  const [failedSrcs, setFailedSrcs] = useState<string[]>([]);
+  const primaryLogo = branchLogoUrl?.trim() || "/logo.png";
+  const activeLogoSrc = !failedSrcs.includes(primaryLogo)
+    ? primaryLogo
+    : !failedSrcs.includes("/logo.png")
+      ? "/logo.png"
+      : null;
+
+  const showBranchSubtitle = Boolean(
+    branchName &&
+      branchName.trim().toLowerCase() !== ministryName.trim().toLowerCase()
+  );
 
   const matchedHrefs = new Set<string>();
   const groupedNav = NAV_GROUPS.map((group) => {
@@ -85,7 +106,7 @@ export function Sidebar({ role, onNavigate }: SidebarProps) {
 
   return (
     <aside className="flex h-full flex-col border-r border-white/10 bg-gradient-to-b from-[#0A2240] via-[#0D2B4E] to-[#081D38] text-white">
-      {/* Church Logo & Ministry Identity */}
+      {/* Church Logo & Multi-Branch Identity */}
       <div className="border-b border-white/10 px-3.5 py-4 lg:px-4 lg:pt-6 lg:pb-5">
         <Link
           href="/dashboard"
@@ -93,26 +114,41 @@ export function Sidebar({ role, onNavigate }: SidebarProps) {
           className="group flex flex-col items-center text-center"
         >
           <div className="mb-2 flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border-2 border-emerald-300/40 bg-white shadow-lg ring-4 ring-white/5 transition-transform group-hover:scale-[1.03] lg:mb-3 lg:h-16 lg:w-16">
-            {!logoError ? (
+            {activeLogoSrc ? (
               <img
-                src="/logo.png"
-                alt="Life for All Nations Ministry"
+                src={activeLogoSrc}
+                alt={branchName || ministryName}
                 className="h-full w-full object-cover"
-                onError={() => setLogoError(true)}
+                onError={() =>
+                  setFailedSrcs((prev) =>
+                    prev.includes(activeLogoSrc)
+                      ? prev
+                      : [...prev, activeLogoSrc]
+                  )
+                }
               />
             ) : (
               <Shield className="h-6 w-6 text-[#0D2B4E] lg:h-8 lg:w-8" />
             )}
           </div>
 
-          <p className="text-[13px] font-bold leading-snug tracking-tight text-white lg:text-sm">
-            Life for All Nations
-            <br />
-            Ministry
+          <p className="line-clamp-2 text-[13px] font-bold leading-snug tracking-tight text-white lg:text-sm">
+            {ministryName === "Life for All Nations Ministry" ? (
+              <>
+                Life for All Nations
+                <br />
+                Ministry
+              </>
+            ) : (
+              ministryName
+            )}
           </p>
-          <p className="mt-0.5 text-[10px] font-medium text-sky-200/75 lg:mt-1 lg:text-[11px]">
-            Word of Life Victory Center
-          </p>
+
+          {showBranchSubtitle && (
+            <p className="mt-0.5 line-clamp-2 text-[10px] font-medium text-sky-200/75 lg:mt-1 lg:text-[11px]">
+              {branchName}
+            </p>
+          )}
 
           <span className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-[#2E8B57]/20 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-emerald-200 uppercase lg:mt-2.5">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />

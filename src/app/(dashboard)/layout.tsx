@@ -1,4 +1,5 @@
-import { getCurrentProfile } from "@/lib/auth/session";
+import { AlertTriangle } from "lucide-react";
+import { getActiveChurchContext } from "@/lib/auth/church-context";
 import { createClient } from "@/lib/supabase/server";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
@@ -9,7 +10,8 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const profile = await getCurrentProfile();
+  const ctx = await getActiveChurchContext();
+  const { profile, activeChurch, isCentralAdmin } = ctx;
   const supabase = await createClient();
 
   const { data: notifData } = await supabase
@@ -21,21 +23,66 @@ export default async function DashboardLayout({
 
   const notifications = (notifData ?? []) as NotificationItem[];
 
+  const sidebarMinistryName =
+    activeChurch?.name ?? "Life for All Nations Ministry";
+  const sidebarBranchName = activeChurch
+    ? activeChurch.branch_name || activeChurch.name
+    : isCentralAdmin
+      ? "Central Administration · All Churches"
+      : "Word of Life Victory Center";
+  const sidebarLogoUrl = activeChurch?.logo_url ?? null;
+
+  // Strict UI isolation: only the Central Administrator receives the branch switcher list
+  const headerBranches = isCentralAdmin ? ctx.branches : [];
+  const headerSelectedChurchId = isCentralAdmin
+    ? ctx.selectedChurchId
+    : (activeChurch?.id ?? null);
+  const activeBranchName = activeChurch
+    ? activeChurch.branch_name || activeChurch.name
+    : null;
+
+  const isBranchInactive =
+    !isCentralAdmin && activeChurch?.status === "inactive";
+
   return (
-    <div className="flex min-h-screen bg-[#F4F7FB] text-slate-900">
-      <aside className="hidden w-64 shrink-0 bg-[#0D2B4E] shadow-md lg:block">
+    <div className="flex min-h-screen w-full overflow-x-hidden bg-[#F4F7FB] text-slate-900">
+      {/* Desktop Fixed Multi-Branch Sidebar */}
+      <aside className="hidden w-64 shrink-0 border-r border-white/10 bg-[#0D2B4E] shadow-md lg:block">
         <div className="sticky top-0 h-screen overflow-y-auto">
-          <Sidebar role={profile.role} />
+          <Sidebar
+            role={profile.role}
+            ministryName={sidebarMinistryName}
+            branchName={sidebarBranchName}
+            branchLogoUrl={sidebarLogoUrl}
+          />
         </div>
       </aside>
 
+      {/* Main Content Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         <Header
           fullName={profile.full_name}
           email={profile.email}
           role={profile.role}
           notifications={notifications}
+          branches={headerBranches}
+          selectedChurchId={headerSelectedChurchId}
+          activeBranchName={activeBranchName}
         />
+
+        {isBranchInactive && (
+          <div className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 md:px-6">
+            <div className="mx-auto flex max-w-[1600px] items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>
+                Your assigned branch (<strong>{sidebarBranchName}</strong>) is
+                currently marked as inactive. Contact Central Administration for
+                assistance.
+              </span>
+            </div>
+          </div>
+        )}
+
         <main className="mx-auto w-full max-w-[1600px] flex-1 p-4 md:p-6">
           {children}
         </main>

@@ -7,11 +7,13 @@ import {
   AlertCircle,
   ArrowRight,
   ArrowUpRight,
+  Building2,
   CalendarCheck,
   Clock,
   FileEdit,
   FilePlus2,
   FileText,
+  MapPin,
   Send,
   Shield,
   UserPlus,
@@ -28,8 +30,27 @@ import {
 import { REPORT_STATUS_STYLES } from "@/lib/format";
 import type { DashboardData } from "@/lib/dashboard/queries";
 
-export function SecretaryDashboard({ data }: { data: DashboardData }) {
-  const [logoError, setLogoError] = useState(false);
+export interface SecretaryBranchInfo {
+  id: string;
+  name: string;
+  branch_name: string | null;
+  branch_code: string;
+  location?: string | null;
+  logo_url?: string | null;
+  status: "active" | "inactive";
+  is_headquarters?: boolean;
+}
+
+interface SecretaryDashboardProps {
+  data: DashboardData;
+  activeChurch?: SecretaryBranchInfo | null;
+}
+
+export function SecretaryDashboard({
+  data,
+  activeChurch = null,
+}: SecretaryDashboardProps) {
+  const [failedLogoSrcs, setFailedLogoSrcs] = useState<string[]>([]);
   const [bannerError, setBannerError] = useState(false);
 
   const today = new Date();
@@ -40,9 +61,26 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
     "MMM d, yyyy"
   )}`;
 
+  const branchTitle = activeChurch?.name || "Life for All Nations Ministry";
+  const branchLabel =
+    activeChurch?.branch_name ||
+    activeChurch?.name ||
+    "Word of Life Victory Center";
+  const showDistinctBranchLabel =
+    Boolean(activeChurch?.branch_name) &&
+    activeChurch?.branch_name?.trim().toLowerCase() !==
+      branchTitle.trim().toLowerCase();
+
+  const primaryLogo = activeChurch?.logo_url?.trim() || "/logo.png";
+  const activeLogoSrc = !failedLogoSrcs.includes(primaryLogo)
+    ? primaryLogo
+    : !failedLogoSrcs.includes("/logo.png")
+      ? "/logo.png"
+      : null;
+
   const kpiCards = [
     {
-      title: "Registered Members",
+      title: "Branch Members",
       value: data.totalMembers.toLocaleString(),
       meta: `${data.activeMembers.toLocaleString()} active on roll`,
       metaTone: "text-[#2E8B57]",
@@ -62,7 +100,7 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
     {
       title: "Submitted",
       value: data.reportCounts.submitted.toLocaleString(),
-      meta: "Sent to leadership",
+      meta: "Sent to branch pastor",
       metaTone: "text-indigo-600",
       href: "/weekly-reports",
       icon: Send,
@@ -97,12 +135,12 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
 
   return (
     <div className="space-y-6">
-      {/* Ministry Hero Banner + Daily Entry Shortcuts */}
+      {/* Branch-Locked Secretariat Hero Banner + Daily Entry Shortcuts */}
       <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#0A2547] via-[#123B6D] to-[#1D548B] px-5 py-6 text-white shadow-md sm:px-7">
         {!bannerError && (
           <img
             src="/church-banner.jpg"
-            alt="Word of Life Victory Center"
+            alt={branchTitle}
             onError={() => setBannerError(true)}
             className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-1/2 object-cover opacity-25 mix-blend-luminosity md:block"
           />
@@ -113,12 +151,18 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
         <div className="relative z-10 flex flex-col items-start justify-between gap-5 xl:flex-row xl:items-center">
           <div className="flex items-center gap-4 sm:gap-5">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white/40 bg-white shadow-lg sm:h-20 sm:w-20">
-              {!logoError ? (
+              {activeLogoSrc ? (
                 <img
-                  src="/logo.png"
-                  alt="Life for All Nations Ministry"
+                  src={activeLogoSrc}
+                  alt={branchTitle}
                   className="h-full w-full object-cover"
-                  onError={() => setLogoError(true)}
+                  onError={() =>
+                    setFailedLogoSrcs((prev) =>
+                      prev.includes(activeLogoSrc)
+                        ? prev
+                        : [...prev, activeLogoSrc]
+                    )
+                  }
                 />
               ) : (
                 <Shield className="h-9 w-9 text-[#0D2B4E]" />
@@ -126,19 +170,46 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
             </div>
 
             <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/30 bg-[#2E8B57]/25 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
-                Church Secretariat · Word of Life Victory Center
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/30 bg-[#2E8B57]/25 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
+                  Branch Secretariat
+                  {activeChurch?.branch_code
+                    ? ` · ${activeChurch.branch_code}`
+                    : ""}
+                </span>
+                {activeChurch?.is_headquarters && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-sky-100">
+                    <Building2 className="h-3 w-3" />
+                    Headquarters
+                  </span>
+                )}
               </div>
+
               <h2 className="mt-1.5 text-xl font-bold tracking-tight text-white sm:text-2xl">
-                Life for All Nations Ministry
+                {branchTitle}
               </h2>
-              <p className="mt-0.5 text-xs text-sky-100/90 sm:text-sm">
-                Daily data entry, member records, and weekly church reporting ·{" "}
+
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-sky-100/90 sm:text-sm">
+                {showDistinctBranchLabel && (
+                  <span className="font-medium text-white">{branchLabel}</span>
+                )}
+                {activeChurch?.location && (
+                  <span className="inline-flex items-center gap-1">
+                    {showDistinctBranchLabel && (
+                      <span className="text-sky-200/60">·</span>
+                    )}
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                    <span>{activeChurch.location}</span>
+                  </span>
+                )}
+                {(showDistinctBranchLabel || activeChurch?.location) && (
+                  <span className="text-sky-200/60">·</span>
+                )}
                 <span className="font-semibold text-emerald-200">
                   {reportingRange}
                 </span>
-              </p>
+              </div>
             </div>
           </div>
 
@@ -169,7 +240,7 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
         </div>
       </section>
 
-      {/* 5-Card Report Status & Membership KPI Row */}
+      {/* 5-Card Report Status & Branch Membership KPI Row */}
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {kpiCards.map((item) => {
           const Icon = item.icon;
@@ -206,7 +277,7 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
         })}
       </section>
 
-      {/* 3 Operational Activity Panels */}
+      {/* 3 Branch Operational Activity Panels */}
       <section className="grid gap-5 lg:grid-cols-3">
         {/* Recent Report Activities */}
         <Card className="flex flex-col rounded-2xl border-slate-200/80 bg-white shadow-[0_2px_10px_rgba(13,43,78,0.04)]">
@@ -216,7 +287,7 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
                 Recent Report Activities
               </CardTitle>
               <CardDescription className="text-xs text-slate-500">
-                Drafts, submissions, and Pastor feedback
+                Drafts, submissions, and Pastor feedback for {branchLabel}
               </CardDescription>
             </div>
             <Link
@@ -230,13 +301,13 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
 
           <CardContent className="flex-1 divide-y divide-slate-100 pt-2">
             {data.recentReports.length === 0 ? (
-              <div className="flex min-h-[160px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center my-2">
+              <div className="my-2 flex min-h-[160px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center">
                 <FileText className="h-7 w-7 text-slate-300" />
                 <p className="mt-2 text-sm font-semibold text-slate-600">
                   No reports created yet
                 </p>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  Create your first weekly church activities report.
+                  Create your first weekly activities report for {branchLabel}.
                 </p>
               </div>
             ) : (
@@ -285,7 +356,7 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
                 Recent Member Registrations
               </CardTitle>
               <CardDescription className="text-xs text-slate-500">
-                Newest directory additions
+                Newest directory additions in {branchLabel}
               </CardDescription>
             </div>
             <Link
@@ -299,13 +370,13 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
 
           <CardContent className="flex-1 divide-y divide-slate-100 pt-2">
             {data.recentMembers.length === 0 ? (
-              <div className="flex min-h-[160px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center my-2">
+              <div className="my-2 flex min-h-[160px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center">
                 <Users className="h-7 w-7 text-slate-300" />
                 <p className="mt-2 text-sm font-semibold text-slate-600">
                   No members registered yet
                 </p>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  New member registrations will appear here.
+                  New member registrations for {branchLabel} will appear here.
                 </p>
               </div>
             ) : (
@@ -350,7 +421,7 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
                 Recent Attendance Records
               </CardTitle>
               <CardDescription className="text-xs text-slate-500">
-                Latest recorded services
+                Latest recorded services in {branchLabel}
               </CardDescription>
             </div>
             <Link
@@ -364,13 +435,14 @@ export function SecretaryDashboard({ data }: { data: DashboardData }) {
 
           <CardContent className="flex-1 divide-y divide-slate-100 pt-2">
             {data.recentAttendance.length === 0 ? (
-              <div className="flex min-h-[160px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center my-2">
+              <div className="my-2 flex min-h-[160px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center">
                 <CalendarCheck className="h-7 w-7 text-slate-300" />
                 <p className="mt-2 text-sm font-semibold text-slate-600">
                   No attendance recorded yet
                 </p>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  Record weekly service totals and first-time guests.
+                  Record weekly service totals and first-time guests for{" "}
+                  {branchLabel}.
                 </p>
               </div>
             ) : (

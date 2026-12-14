@@ -6,6 +6,7 @@ import { endOfWeek, format, parseISO, startOfWeek } from "date-fns";
 import {
   ArrowRight,
   ArrowUpRight,
+  Building2,
   CalendarCheck,
   CalendarDays,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   Clock,
   FileText,
   Landmark,
+  MapPin,
   Shield,
   TrendingUp,
   Users,
@@ -30,8 +32,27 @@ import type { DashboardData } from "@/lib/dashboard/queries";
 import { FinancialSummaryGrid } from "./financial-summary-grid";
 import { AttendanceChart } from "./attendance-chart";
 
-export function PastorDashboard({ data }: { data: DashboardData }) {
-  const [logoError, setLogoError] = useState(false);
+export interface PastorBranchInfo {
+  id: string;
+  name: string;
+  branch_name: string | null;
+  branch_code: string;
+  location?: string | null;
+  logo_url?: string | null;
+  status: "active" | "inactive";
+  is_headquarters?: boolean;
+}
+
+interface PastorDashboardProps {
+  data: DashboardData;
+  activeChurch?: PastorBranchInfo | null;
+}
+
+export function PastorDashboard({
+  data,
+  activeChurch = null,
+}: PastorDashboardProps) {
+  const [failedLogoSrcs, setFailedLogoSrcs] = useState<string[]>([]);
   const [bannerError, setBannerError] = useState(false);
 
   const today = new Date();
@@ -41,6 +62,23 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
     weekEnd,
     "MMM d, yyyy"
   )}`;
+
+  const branchTitle = activeChurch?.name || "Life for All Nations Ministry";
+  const branchLabel =
+    activeChurch?.branch_name ||
+    activeChurch?.name ||
+    "Word of Life Victory Center";
+  const showDistinctBranchLabel =
+    Boolean(activeChurch?.branch_name) &&
+    activeChurch?.branch_name?.trim().toLowerCase() !==
+      branchTitle.trim().toLowerCase();
+
+  const primaryLogo = activeChurch?.logo_url?.trim() || "/logo.png";
+  const activeLogoSrc = !failedLogoSrcs.includes(primaryLogo)
+    ? primaryLogo
+    : !failedLogoSrcs.includes("/logo.png")
+      ? "/logo.png"
+      : null;
 
   const activeRate =
     data.totalMembers > 0
@@ -58,7 +96,7 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
       iconBg: "bg-sky-50 text-[#123B6D]",
     },
     {
-      title: "Church Membership",
+      title: "Branch Membership",
       value: data.totalMembers.toLocaleString(),
       meta: `${data.activeMembers.toLocaleString()} active (${activeRate}%)`,
       metaTone: "text-[#2E8B57]",
@@ -72,7 +110,7 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
       meta:
         data.reportCounts.pendingApproval === 0
           ? "All caught up"
-          : "Weekly reports to review",
+          : "Branch reports to review",
       metaTone:
         data.reportCounts.pendingApproval > 0
           ? "text-amber-600"
@@ -94,12 +132,12 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
 
   return (
     <div className="space-y-6">
-      {/* Ministry Hero Banner */}
+      {/* Branch-Locked Pastoral Hero Banner */}
       <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#0A2547] via-[#123B6D] to-[#1D548B] px-5 py-6 text-white shadow-md sm:px-7">
         {!bannerError && (
           <img
             src="/church-banner.jpg"
-            alt="Word of Life Victory Center"
+            alt={branchTitle}
             onError={() => setBannerError(true)}
             className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-1/2 object-cover opacity-25 mix-blend-luminosity md:block"
           />
@@ -110,12 +148,18 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
         <div className="relative z-10 flex flex-col items-start justify-between gap-5 lg:flex-row lg:items-center">
           <div className="flex items-center gap-4 sm:gap-5">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white/40 bg-white shadow-lg sm:h-20 sm:w-20">
-              {!logoError ? (
+              {activeLogoSrc ? (
                 <img
-                  src="/logo.png"
-                  alt="Life for All Nations Ministry"
+                  src={activeLogoSrc}
+                  alt={branchTitle}
                   className="h-full w-full object-cover"
-                  onError={() => setLogoError(true)}
+                  onError={() =>
+                    setFailedLogoSrcs((prev) =>
+                      prev.includes(activeLogoSrc)
+                        ? prev
+                        : [...prev, activeLogoSrc]
+                    )
+                  }
                 />
               ) : (
                 <Shield className="h-9 w-9 text-[#0D2B4E]" />
@@ -123,19 +167,46 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
             </div>
 
             <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/30 bg-[#2E8B57]/25 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
-                Pastoral Oversight · Word of Life Victory Center
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/30 bg-[#2E8B57]/25 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
+                  Pastoral Oversight
+                  {activeChurch?.branch_code
+                    ? ` · ${activeChurch.branch_code}`
+                    : ""}
+                </span>
+                {activeChurch?.is_headquarters && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-sky-100">
+                    <Building2 className="h-3 w-3" />
+                    Headquarters
+                  </span>
+                )}
               </div>
+
               <h2 className="mt-1.5 text-xl font-bold tracking-tight text-white sm:text-2xl">
-                Life for All Nations Ministry
+                {branchTitle}
               </h2>
-              <p className="mt-0.5 text-xs text-sky-100/90 sm:text-sm">
-                Pastoral oversight, report approvals, and church health ·{" "}
+
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-sky-100/90 sm:text-sm">
+                {showDistinctBranchLabel && (
+                  <span className="font-medium text-white">{branchLabel}</span>
+                )}
+                {activeChurch?.location && (
+                  <span className="inline-flex items-center gap-1">
+                    {showDistinctBranchLabel && (
+                      <span className="text-sky-200/60">·</span>
+                    )}
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                    <span>{activeChurch.location}</span>
+                  </span>
+                )}
+                {(showDistinctBranchLabel || activeChurch?.location) && (
+                  <span className="text-sky-200/60">·</span>
+                )}
                 <span className="font-semibold text-emerald-200">
                   {reportingRange}
                 </span>
-              </p>
+              </div>
             </div>
           </div>
 
@@ -193,7 +264,7 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
         })}
       </section>
 
-      {/* Read-Only Financial Summary (LRD & USD Separate) */}
+      {/* Read-Only Branch Financial Summary (LRD & USD Separate) */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -202,10 +273,10 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
             </div>
             <div>
               <h3 className="text-sm font-bold text-[#0D2B4E]">
-                Financial Stewardship Overview
+                Branch Financial Stewardship
               </h3>
               <p className="text-xs text-slate-500">
-                Read-only authoritative totals across LRD &amp; USD accounts
+                Read-only totals for {branchLabel} across LRD &amp; USD accounts
               </p>
             </div>
           </div>
@@ -213,7 +284,7 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
             href="/finance"
             className="inline-flex items-center gap-1 text-xs font-semibold text-[#2E8B57] hover:underline"
           >
-            <span>View Full Ledger</span>
+            <span>View Branch Ledger</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
@@ -236,7 +307,7 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
                 Reports Awaiting Approval
               </CardTitle>
               <CardDescription className="text-xs text-slate-500">
-                Quick access to submitted weekly reports
+                Weekly reports submitted by your branch secretary
               </CardDescription>
             </div>
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
@@ -252,7 +323,7 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
                   All submitted reports reviewed
                 </p>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  No weekly reports are waiting for pastoral sign-off.
+                  No weekly reports from {branchLabel} are waiting for sign-off.
                 </p>
               </div>
             ) : (
@@ -290,7 +361,7 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
         </Card>
       </section>
 
-      {/* Recent Weekly Reports + Upcoming Church Events */}
+      {/* Recent Weekly Reports + Upcoming Branch Events */}
       <section className="grid gap-5 lg:grid-cols-2">
         {/* Recent Weekly Reports */}
         <Card className="flex flex-col rounded-2xl border-slate-200/80 bg-white shadow-[0_2px_10px_rgba(13,43,78,0.04)]">
@@ -300,7 +371,7 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
                 Recent Weekly Reports
               </CardTitle>
               <CardDescription className="text-xs text-slate-500">
-                Latest ministry submissions
+                Latest submissions for {branchLabel}
               </CardDescription>
             </div>
             <Link
@@ -315,7 +386,7 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
           <CardContent className="flex-1 divide-y divide-slate-100 pt-2">
             {data.recentReports.length === 0 ? (
               <p className="py-8 text-center text-sm text-slate-500">
-                No weekly reports yet.
+                No weekly reports submitted for this branch yet.
               </p>
             ) : (
               data.recentReports.map((rep) => {
@@ -350,15 +421,15 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
           </CardContent>
         </Card>
 
-        {/* Upcoming Church Events */}
+        {/* Upcoming Branch Events */}
         <Card className="flex flex-col rounded-2xl border-slate-200/80 bg-white shadow-[0_2px_10px_rgba(13,43,78,0.04)]">
           <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-slate-100 pb-4">
             <div>
               <CardTitle className="text-base font-bold text-[#0D2B4E]">
-                Upcoming Church Events
+                Upcoming Branch Events
               </CardTitle>
               <CardDescription className="text-xs text-slate-500">
-                Services and ministry programs
+                Scheduled services and ministry programs
               </CardDescription>
             </div>
             <Link
@@ -378,7 +449,8 @@ export function PastorDashboard({ data }: { data: DashboardData }) {
                   No upcoming events
                 </p>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  Scheduled services and revivals will appear here.
+                  Scheduled services and revivals for {branchLabel} will appear
+                  here.
                 </p>
               </div>
             ) : (
