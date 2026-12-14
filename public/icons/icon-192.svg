@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0f172a" />
+  <rect x="36" y="36" width="440" height="440" rx="72" fill="none" stroke="#10b981" stroke-width="18" />
+  <path d="M256 120v272M164 216h184" stroke="#ffffff" stroke-width="34" stroke-linecap="round" />
+  <text x="256" y="450" text-anchor="middle" fill="#6ee7b7" font-family="Arial, sans-serif" font-size="44" font-weight="bold">LFANM</text>
+</svg>
