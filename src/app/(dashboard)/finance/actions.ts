@@ -2,9 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { getActiveChurchContext } from "@/lib/auth/church-context";
 import { getCurrentProfile, requireRole } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { logAudit } from "@/lib/audit";
+
+const RECEIPTS_BUCKET = "financial-receipts";
 
 const ALLOWED_RECEIPT_TYPES = [
   "image/jpeg",
@@ -44,7 +47,7 @@ async function uploadReceiptFile(
   const supabase = await createClient();
   const buffer = await file.arrayBuffer();
   const { error } = await supabase.storage
-    .from("financial-receipts")
+    .from(RECEIPTS_BUCKET)
     .upload(path, buffer, {
       contentType: file.type,
       upsert: false,
@@ -58,6 +61,18 @@ async function uploadReceiptFile(
 
 export async function recordTransactionAction(formData: FormData) {
   const profile = await requireRole(["administrator", "secretary"]);
+  const ctx = await getActiveChurchContext();
+
+  const targetChurchId =
+    profile.role === "administrator"
+      ? (ctx.selectedChurchId ?? profile.church_id)
+      : profile.church_id;
+
+  if (!targetChurchId) {
+    return {
+      error: "Select a specific church branch before recording a transaction.",
+    };
+  }
 
   const parsed = transactionSchema.safeParse({
     transaction_date: formData.get("transaction_date"),
@@ -78,7 +93,7 @@ export async function recordTransactionAction(formData: FormData) {
   let receiptPath: string | null = null;
   const receiptFile = formData.get("receipt");
   if (receiptFile instanceof File && receiptFile.size > 0) {
-    const uploaded = await uploadReceiptFile(profile.church_id, receiptFile);
+    const uploaded = await uploadReceiptFile(targetChurchId, receiptFile);
     if (uploaded.error) {
       return { error: uploaded.error };
     }
@@ -91,7 +106,7 @@ export async function recordTransactionAction(formData: FormData) {
   const { data: inserted, error } = await supabase
     .from("financial_transactions")
     .insert({
-      church_id: profile.church_id,
+      church_id: targetChurchId,
       transaction_date: d.transaction_date,
       category_id: d.category_id,
       type: d.type,
@@ -113,7 +128,7 @@ export async function recordTransactionAction(formData: FormData) {
   }
 
   await logAudit({
-    churchId: profile.church_id,
+    churchId: targetChurchId,
     userId: profile.id,
     action: "FINANCIAL_TRANSACTION_RECORDED",
     recordType: "financial_transactions",
@@ -144,9 +159,8 @@ export async function verifyTransactionAction(transactionId: string) {
     .from("financial_transactions")
     .update({ verified_by: profile.id })
     .eq("id", transactionId)
-    .eq("church_id", profile.church_id)
     .eq("is_reversed", false)
-    .select("id, reference_code")
+    .select("id, reference_code, church_id")
     .single();
 
   if (error || !tx) {
@@ -154,7 +168,7 @@ export async function verifyTransactionAction(transactionId: string) {
   }
 
   await logAudit({
-    churchId: profile.church_id,
+    churchId: tx.church_id,
     userId: profile.id,
     action: "FINANCIAL_TRANSACTION_VERIFIED",
     recordType: "financial_transactions",
@@ -174,7 +188,9 @@ export async function reverseTransactionAction(
   const trimmedReason = reason.trim();
 
   if (trimmedReason.length < 5) {
-    return { error: "Provide a clear reason (at least 5 characters) for this reversal." };
+    return {
+      error: "Provide a clear reason (at least 5 characters) for this reversal.",
+    };
   }
 
   const supabase = await createClient();
@@ -183,7 +199,6 @@ export async function reverseTransactionAction(
     .from("financial_transactions")
     .select("*")
     .eq("id", transactionId)
-    .eq("church_id", profile.church_id)
     .single();
 
   if (fetchErr || !original) {
@@ -202,18 +217,17 @@ export async function reverseTransactionAction(
       reversal_reason: trimmedReason,
       verified_by: profile.id,
     })
-    .eq("id", transactionId)
-    .eq("church_id", profile.church_id);
+    .eq("id", transactionId);
 
   if (updateErr) {
     return { error: updateErr.message };
   }
 
-  // 2. Append permanent compensating reversal entry in ledger
+  // 2. Append permanent compensating reversal entry in the original branch's ledger
   const { data: revRow, error: revErr } = await supabase
     .from("financial_transactions")
     .insert({
-      church_id: profile.church_id,
+      church_id: original.church_id,
       transaction_date: new Date().toISOString().slice(0, 10),
       category_id: original.category_id,
       type: "reversal",
@@ -234,7 +248,7 @@ export async function reverseTransactionAction(
   }
 
   await logAudit({
-    churchId: profile.church_id,
+    churchId: original.church_id,
     userId: profile.id,
     action: "FINANCIAL_TRANSACTION_REVERSED",
     recordType: "financial_transactions",
@@ -259,13 +273,15 @@ export async function reverseTransactionAction(
 
 export async function getReceiptSignedUrlAction(receiptPath: string) {
   const profile = await getCurrentProfile();
-  if (!receiptPath.startsWith(`${profile.church_id}/`)) {
+  const isCentralAdmin = profile.role === "administrator";
+
+  if (!isCentralAdmin && !receiptPath.startsWith(`${profile.church_id}/`)) {
     return { error: "Access denied to receipt file." };
   }
 
   const supabase = await createClient();
   const { data, error } = await supabase.storage
-    .from("financial-receipts")
+    .from(RECEIPTS_BUCKET)
     .createSignedUrl(receiptPath, 300);
 
   if (error || !data?.signedUrl) {
@@ -289,6 +305,15 @@ export async function createFinancialCategoryAction(input: {
   department_tag: string;
 }) {
   const profile = await requireRole(["administrator"]);
+  const ctx = await getActiveChurchContext();
+  const targetChurchId = ctx.selectedChurchId ?? profile.church_id;
+
+  if (!targetChurchId) {
+    return {
+      error: "Select a specific church branch before creating a category.",
+    };
+  }
+
   const parsed = categorySchema.safeParse(input);
   if (!parsed.success) {
     return { error: parsed.error.issues[0].message };
@@ -300,7 +325,7 @@ export async function createFinancialCategoryAction(input: {
   const { data: created, error } = await supabase
     .from("financial_categories")
     .insert({
-      church_id: profile.church_id,
+      church_id: targetChurchId,
       name: d.name,
       type: d.type,
       is_offering: d.type === "income" ? d.is_offering : false,
@@ -315,7 +340,7 @@ export async function createFinancialCategoryAction(input: {
   }
 
   await logAudit({
-    churchId: profile.church_id,
+    churchId: targetChurchId,
     userId: profile.id,
     action: "FINANCIAL_CATEGORY_CREATED",
     recordType: "financial_categories",
@@ -337,8 +362,7 @@ export async function toggleFinancialCategoryAction(
   const { error } = await supabase
     .from("financial_categories")
     .update({ is_active: isActive })
-    .eq("id", categoryId)
-    .eq("church_id", profile.church_id);
+    .eq("id", categoryId);
 
   if (error) {
     return { error: error.message };

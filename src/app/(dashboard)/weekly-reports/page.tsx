@@ -1,18 +1,81 @@
+import Link from "next/link";
 import {
   AlertCircle,
+  Building2,
   CheckCircle2,
   Clock,
   FileSpreadsheet,
+  Globe,
 } from "lucide-react";
-import { getCurrentProfile } from "@/lib/auth/session";
+import { getActiveChurchContext } from "@/lib/auth/church-context";
 import { getWeeklyReportsList } from "@/lib/weekly-reports/queries";
 import { WeeklyReportsList } from "@/components/weekly-reports/weekly-reports-list";
 
 export const dynamic = "force-dynamic";
 
-export default async function WeeklyReportsPage() {
-  const profile = await getCurrentProfile();
-  const reports = await getWeeklyReportsList(profile.church_id);
+interface WeeklyReportsPageProps {
+  searchParams?: Promise<{ branch?: string | string[] }>;
+}
+
+export default async function WeeklyReportsPage({
+  searchParams,
+}: WeeklyReportsPageProps) {
+  const ctx = await getActiveChurchContext();
+  const { profile, selectedChurchId, activeChurch, branches, isCentralAdmin } =
+    ctx;
+
+  const resolvedParams = searchParams ? await searchParams : undefined;
+  const rawBranchParam = resolvedParams?.branch;
+  const branchParam = Array.isArray(rawBranchParam)
+    ? rawBranchParam[0]
+    : rawBranchParam;
+
+  // Strict server-side branch resolution:
+  // - Central Admin can scope via ?branch=<uuid> (validated against registered branches) or ?branch=all
+  // - Pastors & Secretaries are strictly locked to their assigned church_id
+  let effectiveChurchId: string | null = selectedChurchId;
+  let effectiveActiveChurch = activeChurch;
+
+  if (isCentralAdmin && branchParam) {
+    if (branchParam === "all") {
+      effectiveChurchId = null;
+      effectiveActiveChurch = null;
+    } else {
+      const matchedBranch = branches.find((b) => b.id === branchParam);
+      if (matchedBranch) {
+        effectiveChurchId = matchedBranch.id;
+        effectiveActiveChurch = matchedBranch;
+      }
+    }
+  }
+
+  // Guard for unassigned branch-level users
+  if (!isCentralAdmin && !effectiveChurchId) {
+    return (
+      <div className="mx-auto max-w-xl rounded-2xl border border-amber-200 bg-amber-50/70 p-6 text-center shadow-xs">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+          <AlertCircle className="h-6 w-6" />
+        </div>
+        <h2 className="mt-3 text-base font-bold text-[#0D2B4E]">
+          No Church Branch Assigned
+        </h2>
+        <p className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm">
+          Your account is not currently linked to a church branch. Please
+          contact the Central Administrator to assign your branch before
+          accessing weekly reports.
+        </p>
+      </div>
+    );
+  }
+
+  // Fetch single branch when scoped, or aggregate across all branches for Central Admin
+  const reports = effectiveChurchId
+    ? await getWeeklyReportsList(effectiveChurchId)
+    : (
+        await Promise.all(
+          branches.map((branch) => getWeeklyReportsList(branch.id))
+        )
+      ).flat();
 
   const totalCount = reports.length;
   const drafts = reports.filter((r) => r.status === "draft").length;
@@ -26,6 +89,13 @@ export default async function WeeklyReportsPage() {
 
   const canCreate =
     profile.role === "administrator" || profile.role === "secretary";
+
+  const isAllChurches = isCentralAdmin && !effectiveChurchId;
+  const scopeLabel = isAllChurches
+    ? `All Churches (${branches.length})`
+    : effectiveActiveChurch
+      ? `${effectiveActiveChurch.branch_name || effectiveActiveChurch.name} (${effectiveActiveChurch.branch_code})`
+      : "Assigned Branch";
 
   const kpiCards = [
     {
@@ -73,12 +143,31 @@ export default async function WeeklyReportsPage() {
               <FileSpreadsheet className="h-6 w-6 sm:h-7 sm:w-7" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-lg font-bold tracking-tight text-white sm:text-2xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/30 bg-[#2E8B57]/25 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                  {isAllChurches ? (
+                    <Globe className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <Building2 className="h-3 w-3 shrink-0" />
+                  )}
+                  <span>{scopeLabel}</span>
+                </span>
+                {isCentralAdmin && !isAllChurches && (
+                  <Link
+                    href="/weekly-reports?branch=all"
+                    className="rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-100 transition-colors hover:bg-white/20"
+                  >
+                    View All Churches
+                  </Link>
+                )}
+              </div>
+              <h2 className="mt-1 text-lg font-bold tracking-tight text-white sm:text-2xl">
                 Weekly Church Activities Reports
               </h2>
               <p className="mt-0.5 text-xs text-sky-100/90 sm:text-sm">
-                Digital replica of the Life for All Nations Ministry Weekly
-                Report
+                {isAllChurches
+                  ? "Consolidated weekly reports across all registered ministry branches"
+                  : `Weekly church activities reports for ${scopeLabel}`}
               </p>
             </div>
           </div>
