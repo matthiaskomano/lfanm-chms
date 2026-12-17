@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
+import { getActiveChurchContext } from "@/lib/auth/church-context";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logAudit } from "@/lib/audit";
@@ -13,28 +14,48 @@ const inviteSchema = z.object({
   email: z.string().email("Enter a valid email address."),
   phone: z.string().optional(),
   role: z.enum(["administrator", "pastor", "secretary"]),
+  church_id: z.string().uuid().optional().nullable(),
 });
+
+function getAppUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configured) return configured.replace(/\/+$/, "");
+
+  const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (vercelProd) return `https://${vercelProd.replace(/\/+$/, "")}`;
+
+  const vercelUrl = process.env.VERCEL_URL?.trim();
+  if (vercelUrl) return `https://${vercelUrl.replace(/\/+$/, "")}`;
+
+  return "http://localhost:3000";
+}
 
 export async function inviteUserAction(input: {
   full_name: string;
   email: string;
   phone?: string;
   role: UserRole;
+  church_id?: string | null;
 }) {
   const adminProfile = await requireRole(["administrator"]);
+  const ctx = await getActiveChurchContext();
   const parsed = inviteSchema.safeParse(input);
 
   if (!parsed.success) {
     return { error: parsed.error.issues[0].message };
   }
 
-  const adminClient = createAdminClient();
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+  const targetChurchId =
+    parsed.data.church_id ?? ctx.selectedChurchId ?? adminProfile.church_id;
 
-  // 1. Send Supabase Auth invitation email
+  const adminClient = createAdminClient();
+  const appUrl = getAppUrl();
+
+  // 1. Send Supabase Auth invitation email directly to /reset-password
+  //    so the client-side page can read #access_token and let the user create their password
   const { data: inviteData, error: inviteError } =
     await adminClient.auth.admin.inviteUserByEmail(parsed.data.email, {
-      redirectTo: `${appUrl}/auth/callback?next=/reset-password`,
+      redirectTo: `${appUrl}/reset-password`,
       data: {
         full_name: parsed.data.full_name,
         role: parsed.data.role,
@@ -48,7 +69,7 @@ export async function inviteUserAction(input: {
   // 2. Create matching profile row in public.profiles
   const { error: profileError } = await adminClient.from("profiles").insert({
     id: inviteData.user.id,
-    church_id: adminProfile.church_id,
+    church_id: targetChurchId,
     email: parsed.data.email,
     full_name: parsed.data.full_name,
     phone: parsed.data.phone || null,
@@ -57,11 +78,13 @@ export async function inviteUserAction(input: {
   });
 
   if (profileError) {
-    return { error: `Auth user created, but profile failed: ${profileError.message}` };
+    return {
+      error: `Auth user created, but profile failed: ${profileError.message}`,
+    };
   }
 
   await logAudit({
-    churchId: adminProfile.church_id,
+    churchId: targetChurchId,
     userId: adminProfile.id,
     action: "USER_INVITED",
     recordType: "profiles",
@@ -70,10 +93,14 @@ export async function inviteUserAction(input: {
   });
 
   revalidatePath("/users");
+  revalidatePath("/branches");
   return { success: `Invitation sent to ${parsed.data.email}.` };
 }
 
-export async function updateUserRoleAction(targetUserId: string, newRole: UserRole) {
+export async function updateUserRoleAction(
+  targetUserId: string,
+  newRole: UserRole
+) {
   const adminProfile = await requireRole(["administrator"]);
 
   if (targetUserId === adminProfile.id) {
@@ -81,18 +108,19 @@ export async function updateUserRoleAction(targetUserId: string, newRole: UserRo
   }
 
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("profiles")
     .update({ role: newRole, updated_at: new Date().toISOString() })
     .eq("id", targetUserId)
-    .eq("church_id", adminProfile.church_id);
+    .select("church_id")
+    .single();
 
   if (error) {
     return { error: error.message };
   }
 
   await logAudit({
-    churchId: adminProfile.church_id,
+    churchId: updated?.church_id ?? adminProfile.church_id,
     userId: adminProfile.id,
     action: "USER_ROLE_UPDATED",
     recordType: "profiles",
@@ -101,10 +129,14 @@ export async function updateUserRoleAction(targetUserId: string, newRole: UserRo
   });
 
   revalidatePath("/users");
+  revalidatePath("/branches");
   return { success: "User role updated." };
 }
 
-export async function toggleUserStatusAction(targetUserId: string, isActive: boolean) {
+export async function toggleUserStatusAction(
+  targetUserId: string,
+  isActive: boolean
+) {
   const adminProfile = await requireRole(["administrator"]);
 
   if (targetUserId === adminProfile.id) {
@@ -112,18 +144,19 @@ export async function toggleUserStatusAction(targetUserId: string, isActive: boo
   }
 
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("profiles")
     .update({ is_active: isActive, updated_at: new Date().toISOString() })
     .eq("id", targetUserId)
-    .eq("church_id", adminProfile.church_id);
+    .select("church_id")
+    .single();
 
   if (error) {
     return { error: error.message };
   }
 
   await logAudit({
-    churchId: adminProfile.church_id,
+    churchId: updated?.church_id ?? adminProfile.church_id,
     userId: adminProfile.id,
     action: isActive ? "USER_ACTIVATED" : "USER_DEACTIVATED",
     recordType: "profiles",
@@ -138,10 +171,10 @@ export async function toggleUserStatusAction(targetUserId: string, isActive: boo
 export async function sendUserPasswordResetAction(email: string) {
   const adminProfile = await requireRole(["administrator"]);
   const supabase = await createClient();
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+  const appUrl = getAppUrl();
 
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${appUrl}/auth/callback?next=/reset-password`,
+    redirectTo: `${appUrl}/reset-password`,
   });
 
   if (error) {
