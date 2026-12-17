@@ -105,9 +105,9 @@ export function Sidebar({
   }
 
   return (
-    <aside className="flex h-full flex-col border-r border-white/10 bg-gradient-to-b from-[#0A2240] via-[#0D2B4E] to-[#081D38] text-white">
-      {/* Church Logo & Multi-Branch Identity */}
-      <div className="border-b border-white/10 px-3.5 py-4 lg:px-4 lg:pt-6 lg:pb-5">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-gradient-to-b from-[#0A2240] via-[#0D2B4E] to-[#081D38] text-white">
+      {/* Pinned Top: Church Logo & Multi-Branch Identity */}
+      <div className="shrink-0 border-b border-white/10 px-3.5 py-4 lg:px-4 lg:pt-6 lg:pb-5">
         <Link
           href="/dashboard"
           onClick={onNavigate}
@@ -157,10 +157,10 @@ export function Sidebar({
         </Link>
       </div>
 
-      {/* Grouped Navigation Links */}
+      {/* Scrollable Middle: Grouped Navigation Links */}
       <nav
         aria-label="Main navigation"
-        className="flex-1 space-y-3.5 overflow-y-auto px-2.5 py-3 lg:space-y-5 lg:px-3 lg:py-4"
+        className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-2.5 py-3 [scrollbar-color:rgba(255,255,255,0.2)_transparent] [scrollbar-width:thin] lg:space-y-5 lg:px-3 lg:py-4"
       >
         {groupedNav.map((group) => (
           <div key={group.id} className="space-y-0.5 lg:space-y-1">
@@ -211,8 +211,8 @@ export function Sidebar({
         ))}
       </nav>
 
-      {/* Version Footer Bar */}
-      <div className="border-t border-white/10 bg-[#071A33]/90 px-3.5 py-2.5 lg:px-4 lg:py-3">
+      {/* Pinned Bottom: Version Footer Bar */}
+      <div className="shrink-0 border-t border-white/10 bg-[#071A33]/90 px-3.5 py-2.5 lg:px-4 lg:py-3">
         <div className="flex items-center justify-between text-[11px] font-medium text-sky-200/75">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-[#2E8B57]" />
@@ -223,6 +223,6 @@ export function Sidebar({
           </span>
         </div>
       </div>
-    </aside>
+    </div>
   );
 }

@@ -45,21 +45,19 @@ export default async function DashboardLayout({
     !isCentralAdmin && activeChurch?.status === "inactive";
 
   return (
-    <div className="flex min-h-screen w-full overflow-x-hidden bg-[#F4F7FB] text-slate-900">
-      {/* Desktop Fixed Multi-Branch Sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-white/10 bg-[#0D2B4E] shadow-md lg:block">
-        <div className="sticky top-0 h-screen overflow-y-auto">
-          <Sidebar
-            role={profile.role}
-            ministryName={sidebarMinistryName}
-            branchName={sidebarBranchName}
-            branchLogoUrl={sidebarLogoUrl}
-          />
-        </div>
+    <div className="flex min-h-screen w-full overflow-x-clip bg-[#F4F7FB] text-slate-900 lg:h-screen lg:overflow-hidden">
+      {/* Desktop Pinned Multi-Branch Sidebar */}
+      <aside className="hidden h-full w-64 shrink-0 border-r border-white/10 bg-[#0D2B4E] shadow-md lg:flex lg:flex-col lg:overflow-hidden">
+        <Sidebar
+          role={profile.role}
+          ministryName={sidebarMinistryName}
+          branchName={sidebarBranchName}
+          branchLogoUrl={sidebarLogoUrl}
+        />
       </aside>
 
       {/* Main Content Column */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col lg:h-full lg:overflow-hidden">
         <Header
           fullName={profile.full_name}
           email={profile.email}
@@ -71,7 +69,7 @@ export default async function DashboardLayout({
         />
 
         {isBranchInactive && (
-          <div className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 md:px-6">
+          <div className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 md:px-6">
             <div className="mx-auto flex max-w-[1600px] items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
               <span>
@@ -83,8 +81,10 @@ export default async function DashboardLayout({
           </div>
         )}
 
-        <main className="mx-auto w-full max-w-[1600px] flex-1 p-4 md:p-6">
-          {children}
+        <main className="flex-1 lg:overflow-y-auto">
+          <div className="mx-auto w-full max-w-[1600px] p-4 md:p-6">
+            {children}
+          </div>
         </main>
       </div>
     </div>
