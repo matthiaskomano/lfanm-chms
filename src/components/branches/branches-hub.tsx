@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import {
@@ -16,8 +16,10 @@ import {
   Power,
   Search,
   Shield,
+  Upload,
   UserCheck,
   Users,
+  X,
 } from "lucide-react";
 import {
   assignStaffToBranchAction,
@@ -57,6 +59,8 @@ interface BranchesHubProps {
   allStaff: BranchStaffProfile[];
 }
 
+const MAX_LOGO_BYTES = 5 * 1024 * 1024; // 5 MB
+
 export function BranchesHub({ branches, allStaff }: BranchesHubProps) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">(
@@ -70,6 +74,11 @@ export function BranchesHub({ branches, allStaff }: BranchesHubProps) {
     null
   );
   const [submitting, setSubmitting] = useState(false);
+
+  // Logo Upload State
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [logoPreview, setLogoPreview] = useState<string | null>(null);
+  const [logoFileName, setLogoFileName] = useState<string | null>(null);
 
   // Assign Staff Modal
   const [assignBranch, setAssignBranch] = useState<BranchWithStats | null>(null);
@@ -94,12 +103,38 @@ export function BranchesHub({ branches, allStaff }: BranchesHubProps) {
 
   const openCreate = () => {
     setEditingBranch(null);
+    setLogoPreview(null);
+    setLogoFileName(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
     setFormOpen(true);
   };
 
   const openEdit = (branch: BranchWithStats) => {
     setEditingBranch(branch);
+    setLogoPreview(branch.logo_url ?? null);
+    setLogoFileName(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
     setFormOpen(true);
+  };
+
+  const handleLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > MAX_LOGO_BYTES) {
+      toast.error("Logo image must be smaller than 5 MB.");
+      e.target.value = "";
+      return;
+    }
+
+    setLogoFileName(file.name);
+    setLogoPreview(URL.createObjectURL(file));
+  };
+
+  const handleClearSelectedLogo = () => {
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    setLogoFileName(null);
+    setLogoPreview(editingBranch?.logo_url ?? null);
   };
 
   const handleSubmitBranch = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -119,6 +154,8 @@ export function BranchesHub({ branches, allStaff }: BranchesHubProps) {
     toast.success(res.success);
     setFormOpen(false);
     setEditingBranch(null);
+    setLogoPreview(null);
+    setLogoFileName(null);
   };
 
   const handleToggleStatus = async (branch: BranchWithStats) => {
@@ -451,12 +488,81 @@ export function BranchesHub({ branches, allStaff }: BranchesHubProps) {
                   : "Register New Church Branch"}
               </DialogTitle>
               <DialogDescription className="text-xs text-sky-100/85">
-                Configure branch identity, location, and leadership contacts.
+                Configure branch identity, location, logo, and leadership
+                contacts.
               </DialogDescription>
             </DialogHeader>
           </div>
 
           <form onSubmit={handleSubmitBranch} className="space-y-4 p-6">
+            {/* Preserve existing logo URL if no new file is uploaded */}
+            <input
+              type="hidden"
+              name="existing_logo_url"
+              value={editingBranch?.logo_url ?? ""}
+            />
+
+            {/* Branch Logo Upload */}
+            <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+                  {logoPreview ? (
+                    <img
+                      src={logoPreview}
+                      alt="Branch logo preview"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <Shield className="h-6 w-6 text-[#0D2B4E]" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#0D2B4E]">
+                    Branch Logo (Optional)
+                  </p>
+                  <p className="truncate text-[11px] text-slate-500">
+                    {logoFileName
+                      ? logoFileName
+                      : "PNG, JPG, WebP, or SVG · Max 5 MB"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  id="logo"
+                  name="logo"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/svg+xml"
+                  onChange={handleLogoChange}
+                  className="hidden"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="h-9 rounded-lg border-slate-300 bg-white px-3 text-xs font-semibold text-[#0D2B4E] hover:bg-slate-100"
+                >
+                  <Upload className="mr-1.5 h-3.5 w-3.5 text-[#2E8B57]" />
+                  {logoPreview ? "Change Logo" : "Upload Logo"}
+                </Button>
+                {logoFileName && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={handleClearSelectedLogo}
+                    className="h-9 w-9 rounded-lg p-0 text-slate-500 hover:text-rose-600"
+                    title="Clear selected file"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="name">Church / Branch Name *</Label>
@@ -510,24 +616,6 @@ export function BranchesHub({ branches, allStaff }: BranchesHubProps) {
                   id="phone"
                   name="phone"
                   defaultValue={editingBranch?.phone ?? ""}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="email">Email</Label>
-                <Input
-                  id="email"
-                  name="email"
-                  type="email"
-                  defaultValue={editingBranch?.email ?? ""}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="logo_url">Logo URL</Label>
-                <Input
-                  id="logo_url"
-                  name="logo_url"
-                  defaultValue={editingBranch?.logo_url ?? ""}
-                  placeholder="/logo.png or https://..."
                 />
               </div>
               <div className="space-y-1.5">

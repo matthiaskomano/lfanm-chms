@@ -3,6 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 
+const BRANCH_LOGOS_BUCKET = "branch-logos";
+const ALLOWED_LOGO_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/svg+xml",
+];
+const MAX_LOGO_BYTES = 5 * 1024 * 1024; // 5 MB
+
 async function requireCentralAdmin() {
   const supabase = await createClient();
   const {
@@ -30,6 +39,42 @@ async function requireCentralAdmin() {
   return { error: null, supabase, userId: user.id };
 }
 
+async function uploadBranchLogo(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  branchCode: string,
+  file: File
+): Promise<{ publicUrl?: string; error?: string }> {
+  if (!ALLOWED_LOGO_TYPES.includes(file.type)) {
+    return { error: "Logo must be a JPG, PNG, WebP, or SVG image." };
+  }
+  if (file.size > MAX_LOGO_BYTES) {
+    return { error: "Logo image must be smaller than 5 MB." };
+  }
+
+  const ext = file.name.split(".").pop()?.toLowerCase() || "png";
+  const safeCode =
+    branchCode.toLowerCase().replace(/[^a-z0-9-]/g, "-") || "branch";
+  const filePath = `${safeCode}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
+
+  const buffer = await file.arrayBuffer();
+  const { error: uploadError } = await supabase.storage
+    .from(BRANCH_LOGOS_BUCKET)
+    .upload(filePath, buffer, {
+      contentType: file.type,
+      upsert: false,
+    });
+
+  if (uploadError) {
+    return { error: `Logo upload failed: ${uploadError.message}` };
+  }
+
+  const { data } = supabase.storage
+    .from(BRANCH_LOGOS_BUCKET)
+    .getPublicUrl(filePath);
+
+  return { publicUrl: data.publicUrl };
+}
+
 export async function createBranchAction(formData: FormData) {
   const { error: authError, supabase, userId } = await requireCentralAdmin();
   if (authError || !supabase || !userId) return { error: authError };
@@ -42,16 +87,25 @@ export async function createBranchAction(formData: FormData) {
   const location = String(formData.get("location") ?? "").trim() || null;
   const address = String(formData.get("address") ?? "").trim() || null;
   const phone = String(formData.get("phone") ?? "").trim() || null;
-  const email = String(formData.get("email") ?? "").trim() || null;
   const website = String(formData.get("website") ?? "").trim() || null;
-  const country = String(formData.get("country") ?? "Liberia").trim() || "Liberia";
-  const logo_url = String(formData.get("logo_url") ?? "").trim() || null;
+  const country =
+    String(formData.get("country") ?? "Liberia").trim() || "Liberia";
   const pastor_name = String(formData.get("pastor_name") ?? "").trim() || null;
   const secretary_name =
     String(formData.get("secretary_name") ?? "").trim() || null;
 
   if (!name || !branch_code) {
     return { error: "Church name and branch code are required." };
+  }
+
+  let logo_url: string | null = null;
+  const logoFile = formData.get("logo");
+  if (logoFile instanceof File && logoFile.size > 0) {
+    const uploaded = await uploadBranchLogo(supabase, branch_code, logoFile);
+    if (uploaded.error) {
+      return { error: uploaded.error };
+    }
+    logo_url = uploaded.publicUrl ?? null;
   }
 
   const { data: inserted, error } = await supabase
@@ -63,7 +117,6 @@ export async function createBranchAction(formData: FormData) {
       location,
       address,
       phone,
-      email,
       website,
       country,
       logo_url,
@@ -105,16 +158,27 @@ export async function updateBranchAction(branchId: string, formData: FormData) {
   const location = String(formData.get("location") ?? "").trim() || null;
   const address = String(formData.get("address") ?? "").trim() || null;
   const phone = String(formData.get("phone") ?? "").trim() || null;
-  const email = String(formData.get("email") ?? "").trim() || null;
   const website = String(formData.get("website") ?? "").trim() || null;
-  const country = String(formData.get("country") ?? "Liberia").trim() || "Liberia";
-  const logo_url = String(formData.get("logo_url") ?? "").trim() || null;
+  const country =
+    String(formData.get("country") ?? "Liberia").trim() || "Liberia";
   const pastor_name = String(formData.get("pastor_name") ?? "").trim() || null;
   const secretary_name =
     String(formData.get("secretary_name") ?? "").trim() || null;
 
   if (!name || !branch_code) {
     return { error: "Church name and branch code are required." };
+  }
+
+  let logo_url: string | null =
+    String(formData.get("existing_logo_url") ?? "").trim() || null;
+
+  const logoFile = formData.get("logo");
+  if (logoFile instanceof File && logoFile.size > 0) {
+    const uploaded = await uploadBranchLogo(supabase, branch_code, logoFile);
+    if (uploaded.error) {
+      return { error: uploaded.error };
+    }
+    logo_url = uploaded.publicUrl ?? logo_url;
   }
 
   const { error } = await supabase
@@ -126,7 +190,6 @@ export async function updateBranchAction(branchId: string, formData: FormData) {
       location,
       address,
       phone,
-      email,
       website,
       country,
       logo_url,
@@ -210,7 +273,9 @@ export async function assignStaffToBranchAction(
     .single();
 
   if (!targetProfile || targetProfile.role === "administrator") {
-    return { error: "Only Pastors and Secretaries can be assigned to a branch." };
+    return {
+      error: "Only Pastors and Secretaries can be assigned to a branch.",
+    };
   }
 
   const { error } = await supabase
@@ -233,5 +298,7 @@ export async function assignStaffToBranchAction(
 
   revalidatePath("/branches");
   revalidatePath("/users");
-  return { success: `${targetProfile.full_name ?? "User"} assigned to branch.` };
+  return {
+    success: `${targetProfile.full_name ?? "User"} assigned to branch.`,
+  };
 }
