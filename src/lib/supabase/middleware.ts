@@ -12,6 +12,17 @@ const PUBLIC_ROUTES = [
 ];
 
 export async function updateSession(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+
+  // Never intercept /reset-password so invited and password-recovery users
+  // can load the page and process #access_token or ?code= cleanly
+  if (
+    pathname === "/reset-password" ||
+    pathname.startsWith("/reset-password/")
+  ) {
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(
@@ -39,8 +50,9 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const pathname = request.nextUrl.pathname;
-  const isPublic = PUBLIC_ROUTES.some((route) => pathname.startsWith(route));
+  const isPublic = PUBLIC_ROUTES.some(
+    (route) => pathname === route || pathname.startsWith(`${route}/`)
+  );
 
   if (!user && !isPublic) {
     const url = request.nextUrl.clone();
