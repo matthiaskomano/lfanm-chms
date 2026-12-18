@@ -1,19 +1,18 @@
 import {
-  LayoutDashboard,
+  Home,
+  Church,
   Users,
+  Layers,
   CalendarCheck,
-  FileSpreadsheet,
-  Wallet,
-  HeartHandshake,
+  FileText,
+  Banknote,
+  Heart,
   Coins,
   Receipt,
   BookOpenCheck,
   CalendarDays,
   Megaphone,
-  BarChart3,
-  Building2,
-  ShieldCheck,
-  History,
+  Clock,
   Settings,
   type LucideIcon,
 } from "lucide-react";
@@ -27,12 +26,35 @@ export interface NavItem {
 }
 
 export const SIDEBAR_NAV: NavItem[] = [
+  // Overview
   {
     title: "Dashboard",
     href: "/dashboard",
-    icon: LayoutDashboard,
+    icon: Home,
     roles: ["administrator", "pastor", "secretary"],
   },
+
+  // Ministry Management
+  {
+    title: "Church Branches",
+    href: "/branches",
+    icon: Church,
+    roles: ["administrator"],
+  },
+  {
+    title: "Users & Roles",
+    href: "/users",
+    icon: Users,
+    roles: ["administrator"],
+  },
+  {
+    title: "Consolidated Reports",
+    href: "/analytics",
+    icon: Layers,
+    roles: ["administrator", "pastor"],
+  },
+
+  // Church Operations
   {
     title: "Membership",
     href: "/membership",
@@ -48,19 +70,19 @@ export const SIDEBAR_NAV: NavItem[] = [
   {
     title: "Weekly Reports",
     href: "/weekly-reports",
-    icon: FileSpreadsheet,
+    icon: FileText,
     roles: ["administrator", "pastor", "secretary"],
   },
   {
     title: "Finance",
     href: "/finance",
-    icon: Wallet,
+    icon: Banknote,
     roles: ["administrator", "pastor", "secretary"],
   },
   {
     title: "Donations",
     href: "/donations",
-    icon: HeartHandshake,
+    icon: Heart,
     roles: ["administrator", "pastor", "secretary"],
   },
   {
@@ -93,28 +115,12 @@ export const SIDEBAR_NAV: NavItem[] = [
     icon: Megaphone,
     roles: ["administrator", "pastor", "secretary"],
   },
-  {
-    title: "Reports & Analytics",
-    href: "/analytics",
-    icon: BarChart3,
-    roles: ["administrator", "pastor"],
-  },
-  {
-    title: "Church Branches",
-    href: "/branches",
-    icon: Building2,
-    roles: ["administrator"],
-  },
-  {
-    title: "Users & Roles",
-    href: "/users",
-    icon: ShieldCheck,
-    roles: ["administrator"],
-  },
+
+  // System
   {
     title: "Audit Logs",
     href: "/audit-logs",
-    icon: History,
+    icon: Clock,
     roles: ["administrator", "pastor"],
   },
   {

@@ -19,6 +19,7 @@ interface SidebarProps {
 interface NavGroupDefinition {
   id: string;
   label: string;
+  hideLabel?: boolean;
   routes: string[];
 }
 
@@ -26,35 +27,41 @@ const NAV_GROUPS: NavGroupDefinition[] = [
   {
     id: "overview",
     label: "Overview",
+    hideLabel: true,
     routes: ["/dashboard"],
   },
   {
-    id: "ministry",
-    label: "Ministry & Care",
+    id: "ministry-management",
+    label: "Ministry Management",
+    routes: [
+      "/branches",
+      "/users",
+      "/reports",
+      "/financial-overview",
+      "/consolidated-reports",
+      "/analytics",
+    ],
+  },
+  {
+    id: "church-operations",
+    label: "Church Operations",
     routes: [
       "/membership",
       "/attendance",
+      "/weekly-reports",
+      "/finance",
+      "/donations",
+      "/tithes",
+      "/expenses",
       "/pastoral-records",
       "/events",
       "/announcements",
     ],
   },
   {
-    id: "stewardship",
-    label: "Reports & Finance",
-    routes: [
-      "/weekly-reports",
-      "/finance",
-      "/tithes",
-      "/donations",
-      "/expenses",
-      "/analytics",
-    ],
-  },
-  {
-    id: "administration",
-    label: "Administration",
-    routes: ["/branches", "/users", "/audit-logs", "/settings"],
+    id: "system",
+    label: "System",
+    routes: ["/audit-logs", "/settings"],
   },
 ];
 
@@ -62,12 +69,13 @@ export function Sidebar({
   role,
   onNavigate,
   ministryName = "Life for All Nations Ministry",
-  branchName = "Word of Life Victory Center",
+  branchName = null,
   branchLogoUrl,
 }: SidebarProps) {
   const pathname = usePathname();
   const navItems = getNavForRole(role);
   const roleLabel = ROLE_LABELS[role];
+  const isAdminRole = roleLabel.toLowerCase().includes("admin");
 
   const [failedSrcs, setFailedSrcs] = useState<string[]>([]);
   const primaryLogo = branchLogoUrl?.trim() || "/logo.png";
@@ -77,18 +85,37 @@ export function Sidebar({
       ? "/logo.png"
       : null;
 
+  const displayTitle =
+    ministryName === "Life for All Nations Ministry"
+      ? "Life for All Nations"
+      : ministryName;
+
   const showBranchSubtitle = Boolean(
     branchName &&
-      branchName.trim().toLowerCase() !== ministryName.trim().toLowerCase()
+      branchName.trim().toLowerCase() !== ministryName.trim().toLowerCase() &&
+      branchName.trim().toLowerCase() !== displayTitle.trim().toLowerCase()
   );
+
+  const subtitleText =
+    isAdminRole &&
+    (!branchName || branchName === "Word of Life Victory Center")
+      ? "Ministry Management System"
+      : showBranchSubtitle
+        ? branchName
+        : "Ministry Management System";
 
   const matchedHrefs = new Set<string>();
   const groupedNav = NAV_GROUPS.map((group) => {
-    const items = navItems.filter((item) => {
-      const isMatch = group.routes.includes(item.href);
-      if (isMatch) matchedHrefs.add(item.href);
-      return isMatch;
-    });
+    const items = navItems
+      .filter((item) => {
+        const isMatch = group.routes.includes(item.href);
+        if (isMatch) matchedHrefs.add(item.href);
+        return isMatch;
+      })
+      .sort(
+        (a, b) => group.routes.indexOf(a.href) - group.routes.indexOf(b.href)
+      );
+
     return { ...group, items };
   }).filter((group) => group.items.length > 0);
 
@@ -105,15 +132,15 @@ export function Sidebar({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-gradient-to-b from-[#0A2240] via-[#0D2B4E] to-[#081D38] text-white">
-      {/* Pinned Top: Church Logo & Multi-Branch Identity */}
-      <div className="shrink-0 border-b border-white/10 px-3.5 py-4 lg:px-4 lg:pt-6 lg:pb-5">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-gradient-to-b from-[#081F3B] via-[#0B2648] to-[#071B34] text-white">
+      {/* Pinned Top: Ministry Emblem & System Title */}
+      <div className="shrink-0 px-4 pt-5 pb-4 lg:pt-6 lg:pb-5">
         <Link
           href="/dashboard"
           onClick={onNavigate}
           className="group flex flex-col items-center text-center"
         >
-          <div className="mb-2 flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border-2 border-emerald-300/40 bg-white shadow-lg ring-4 ring-white/5 transition-transform group-hover:scale-[1.03] lg:mb-3 lg:h-16 lg:w-16">
+          <div className="mb-2.5 flex h-14 w-14 items-center justify-center overflow-hidden rounded-full border-2 border-amber-400/80 bg-[#0A2240] shadow-lg ring-4 ring-white/5 transition-transform group-hover:scale-[1.03] lg:h-[74px] lg:w-[74px]">
             {activeLogoSrc ? (
               <img
                 src={activeLogoSrc}
@@ -128,45 +155,32 @@ export function Sidebar({
                 }
               />
             ) : (
-              <Shield className="h-6 w-6 text-[#0D2B4E] lg:h-8 lg:w-8" />
+              <Shield className="h-7 w-7 text-amber-300 lg:h-9 lg:w-9" />
             )}
           </div>
 
-          <p className="line-clamp-2 text-[13px] font-bold leading-snug tracking-tight text-white lg:text-sm">
-            {ministryName === "Life for All Nations Ministry" ? (
-              <>
-                Life for All Nations
-                <br />
-                Ministry
-              </>
-            ) : (
-              ministryName
-            )}
+          <p className="line-clamp-2 text-[15px] font-bold leading-tight tracking-tight text-white">
+            {displayTitle}
           </p>
 
-          {showBranchSubtitle && (
-            <p className="mt-0.5 line-clamp-2 text-[10px] font-medium text-sky-200/75 lg:mt-1 lg:text-[11px]">
-              {branchName}
-            </p>
-          )}
-
-          <span className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-[#2E8B57]/20 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-emerald-200 uppercase lg:mt-2.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            {roleLabel}
-          </span>
+          <p className="mt-1 line-clamp-1 text-[11px] font-medium text-sky-200/80">
+            {subtitleText}
+          </p>
         </Link>
       </div>
 
       {/* Scrollable Middle: Grouped Navigation Links */}
       <nav
         aria-label="Main navigation"
-        className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-2.5 py-3 [scrollbar-color:rgba(255,255,255,0.2)_transparent] [scrollbar-width:thin] lg:space-y-5 lg:px-3 lg:py-4"
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 pb-4 [scrollbar-color:rgba(255,255,255,0.18)_transparent] [scrollbar-width:thin]"
       >
         {groupedNav.map((group) => (
-          <div key={group.id} className="space-y-0.5 lg:space-y-1">
-            <p className="px-2.5 pb-0.5 text-[10px] font-semibold tracking-[0.14em] text-sky-200/50 uppercase lg:px-3 lg:pb-1">
-              {group.label}
-            </p>
+          <div key={group.id} className="space-y-0.5">
+            {!group.hideLabel && (
+              <p className="px-3 pt-1 pb-1.5 text-[10px] font-semibold tracking-[0.12em] text-sky-200/55 uppercase">
+                {group.label}
+              </p>
+            )}
 
             {group.items.map((item) => {
               const Icon = item.icon;
@@ -182,28 +196,21 @@ export function Sidebar({
                   onClick={onNavigate}
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-all lg:gap-3 lg:px-3 lg:py-2.5",
+                    "group flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-colors",
                     isActive
-                      ? "bg-[#2E8B57] text-white shadow-[0_4px_12px_rgba(46,139,87,0.35)]"
-                      : "text-slate-200/85 hover:bg-white/10 hover:text-white"
+                      ? "bg-[#229653] font-semibold text-white shadow-[0_4px_12px_rgba(34,150,83,0.35)]"
+                      : "font-medium text-slate-200/90 hover:bg-white/10 hover:text-white"
                   )}
                 >
-                  <span
+                  <Icon
                     className={cn(
-                      "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition-colors lg:h-7 lg:w-7",
+                      "h-4 w-4 shrink-0 transition-colors",
                       isActive
-                        ? "bg-white/15 text-white"
-                        : "bg-white/5 text-sky-200/80 group-hover:bg-white/10 group-hover:text-white"
+                        ? "text-white"
+                        : "text-sky-200/80 group-hover:text-white"
                     )}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0 lg:h-4 lg:w-4" />
-                  </span>
-
+                  />
                   <span className="min-w-0 flex-1 truncate">{item.title}</span>
-
-                  {isActive && (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-200" />
-                  )}
                 </Link>
               );
             })}
@@ -211,15 +218,15 @@ export function Sidebar({
         ))}
       </nav>
 
-      {/* Pinned Bottom: Version Footer Bar */}
-      <div className="shrink-0 border-t border-white/10 bg-[#071A33]/90 px-3.5 py-2.5 lg:px-4 lg:py-3">
+      {/* Pinned Bottom: Compact Role & Version Footer */}
+      <div className="shrink-0 border-t border-white/10 bg-[#06162B]/85 px-4 py-2.5">
         <div className="flex items-center justify-between text-[11px] font-medium text-sky-200/75">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-[#2E8B57]" />
-            LFANM ChMS
+          <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#229653]" />
+            <span className="truncate">{roleLabel}</span>
           </span>
-          <span className="rounded-md bg-[#186043]/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-100">
-            v1.0.0
+          <span className="shrink-0 rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+            v1.0
           </span>
         </div>
       </div>
