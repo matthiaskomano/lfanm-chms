@@ -3,6 +3,7 @@ import {
   Church,
   Users,
   Layers,
+  BarChart3,
   CalendarCheck,
   FileText,
   Banknote,
@@ -45,6 +46,18 @@ export const SIDEBAR_NAV: NavItem[] = [
     title: "Users & Roles",
     href: "/users",
     icon: Users,
+    roles: ["administrator"],
+  },
+  {
+    title: "Reports (All Branches)",
+    href: "/reports",
+    icon: FileText,
+    roles: ["administrator"],
+  },
+  {
+    title: "Financial Overview",
+    href: "/financial-overview",
+    icon: BarChart3,
     roles: ["administrator"],
   },
   {
