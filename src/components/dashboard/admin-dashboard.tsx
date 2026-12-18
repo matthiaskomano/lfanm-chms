@@ -49,11 +49,10 @@ import {
   YAxis,
 } from "recharts";
 import { setActiveBranchAction } from "@/app/actions/branch-context";
-import type { DashboardData } from "@/lib/dashboard/queries";
+import type { DashboardData, DashboardPeriod } from "@/lib/dashboard/queries";
 import { AttendanceChart } from "./attendance-chart";
 
 type CurrencyCode = "USD" | "LRD";
-type PeriodOption = "this_month" | "this_week" | "last_30_days" | "this_year";
 type TrendWindow = "6w" | "12w" | "all";
 
 export interface AdminBranchOption {
@@ -72,6 +71,7 @@ interface AdminDashboardProps {
   selectedChurchId?: string | null;
   activeChurch?: AdminBranchOption | null;
   branches?: AdminBranchOption[];
+  selectedPeriod?: DashboardPeriod;
 }
 
 interface FinancialTotals {
@@ -334,14 +334,21 @@ export function AdminDashboard({
   selectedChurchId = null,
   activeChurch = null,
   branches = [],
+  selectedPeriod = "this_month",
 }: AdminDashboardProps) {
   const router = useRouter();
-  const [isSwitching, startTransition] = useTransition();
+  const [isSwitchingBranch, startBranchTransition] = useTransition();
+  const [isSwitchingPeriod, startPeriodTransition] = useTransition();
+  const [pendingPeriod, setPendingPeriod] = useState<DashboardPeriod | null>(
+    null
+  );
   const [failedLogoSrcs, setFailedLogoSrcs] = useState<string[]>([]);
   const [bannerError, setBannerError] = useState(false);
   const [donutCurrency, setDonutCurrency] = useState<CurrencyCode>("USD");
-  const [period, setPeriod] = useState<PeriodOption>("this_month");
   const [trendWindow, setTrendWindow] = useState<TrendWindow>("6w");
+
+  const activePeriod =
+    isSwitchingPeriod && pendingPeriod ? pendingPeriod : selectedPeriod;
 
   const today = useMemo(() => new Date(), []);
 
@@ -386,7 +393,8 @@ export function AdminDashboard({
   }, [today]);
 
   const activePeriodMeta =
-    periodOptions.find((item) => item.value === period) ?? periodOptions[0];
+    periodOptions.find((item) => item.value === activePeriod) ??
+    periodOptions[0];
 
   const isAllChurches = !selectedChurchId || !activeChurch;
   const activeBranchesCount = branches.filter(
@@ -401,20 +409,38 @@ export function AdminDashboard({
       : null;
 
   const handleSelectBranch = (nextBranchId: string) => {
-    startTransition(async () => {
+    startBranchTransition(async () => {
       const res = await setActiveBranchAction(nextBranchId);
       if (res?.error) {
         toast.error(res.error);
         return;
       }
       if (res?.success) {
-        router.push("/dashboard");
+        const nextUrl =
+          selectedPeriod === "this_month"
+            ? "/dashboard"
+            : `/dashboard?period=${selectedPeriod}`;
+        router.push(nextUrl);
         router.refresh();
       }
     });
   };
 
-  // Extract both USD and LRD simultaneously for the dual-currency KPI cards
+  const handleSelectPeriod = (nextPeriod: DashboardPeriod) => {
+    setPendingPeriod(nextPeriod);
+    startPeriodTransition(() => {
+      const params = new URLSearchParams();
+      if (selectedChurchId) {
+        params.set("branch", selectedChurchId);
+      }
+      if (nextPeriod !== "this_month") {
+        params.set("period", nextPeriod);
+      }
+      const qs = params.toString();
+      router.push(qs ? `/dashboard?${qs}` : "/dashboard");
+    });
+  };
+
   const finUsd = extractFinancialTotals(data.financialSummary, "USD");
   const finLrd = extractFinancialTotals(data.financialSummary, "LRD");
   const activeDonutFin = donutCurrency === "USD" ? finUsd : finLrd;
@@ -462,7 +488,6 @@ export function AdminDashboard({
       ? `${((amount / activeDonutFin.grossIncome) * 100).toFixed(1)}%`
       : "0.0%";
 
-  // Normalize attendance trend points for the green area/line chart
   const normalizedTrend = useMemo(
     () => normalizeAttendanceTrend(data.attendanceTrend),
     [data.attendanceTrend]
@@ -474,7 +499,6 @@ export function AdminDashboard({
     return normalizedTrend;
   }, [normalizedTrend, trendWindow]);
 
-  // Safely read Approved / Pending / Rejected report counts from data.reportCounts
   const reportCountsRaw = (
     data.reportCounts && typeof data.reportCounts === "object"
       ? data.reportCounts
@@ -502,7 +526,6 @@ export function AdminDashboard({
       ["total", "totalReports", "total_reports"]
     ) ?? approvedReports + pendingReports + rejectedReports;
 
-  // Safely read per-branch performance stats if returned by queries.ts, falling back to registered branches
   const dataRecord = data as unknown as Record<string, unknown>;
   const rawBranchStats = Array.isArray(dataRecord.branchPerformance)
     ? (dataRecord.branchPerformance as Array<Record<string, unknown>>)
@@ -519,15 +542,22 @@ export function AdminDashboard({
         name:
           pickString(row, ["branch_name", "name", "church_name"]) ??
           `Branch ${idx + 1}`,
-        members: pickNumber([row], ["members", "totalMembers", "member_count"]) ?? null,
+        members:
+          pickNumber([row], ["members", "totalMembers", "member_count"]) ??
+          null,
         attendance:
-          pickNumber([row], ["attendance", "latestAttendance", "weekly_attendance"]) ??
-          null,
+          pickNumber(
+            [row],
+            ["attendance", "latestAttendance", "weekly_attendance"]
+          ) ?? null,
         incomeUsd:
-          pickNumber([row], ["incomeUsd", "income_usd", "income", "total_income_usd"]) ??
-          null,
+          pickNumber(
+            [row],
+            ["incomeUsd", "income_usd", "income", "total_income_usd"]
+          ) ?? null,
         reports:
-          pickNumber([row], ["reports", "reportCount", "reports_count"]) ?? null,
+          pickNumber([row], ["reports", "reportCount", "reports_count"]) ??
+          null,
         status:
           pickString(row, ["status"]) === "inactive" ? "inactive" : "active",
       }));
@@ -579,7 +609,6 @@ export function AdminDashboard({
             className="pointer-events-none absolute inset-y-0 right-0 h-full w-full object-cover object-center opacity-70 sm:w-[62%]"
           />
         )}
-        {/* Smooth navy-to-photo fade matching the mockup */}
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#091E3A] via-[#0B264A]/92 via-50% to-[#0B264A]/20" />
 
         <div className="relative z-10 flex items-center gap-4 sm:gap-5">
@@ -628,14 +657,14 @@ export function AdminDashboard({
               Viewing:
             </span>
             <div className="relative flex-1 sm:flex-initial">
-              {isSwitching ? (
+              {isSwitchingBranch ? (
                 <Loader2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-[#1F8A4C]" />
               ) : (
                 <Layers className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#0D2B4E]" />
               )}
               <select
                 aria-label="Viewing church scope"
-                disabled={isSwitching}
+                disabled={isSwitchingBranch}
                 value={selectedChurchId ?? "all"}
                 onChange={(e) => handleSelectBranch(e.target.value)}
                 className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-8 text-xs font-semibold text-[#0D2B4E] outline-none transition-colors hover:border-[#1F8A4C] focus:border-[#1F8A4C] focus:bg-white disabled:opacity-60 sm:min-w-[215px]"
@@ -654,18 +683,25 @@ export function AdminDashboard({
 
           <span className="hidden h-5 w-px bg-slate-200 sm:block" />
 
-          {/* Reporting Period Dropdown */}
+          {/* Live Reporting Period Dropdown */}
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-xs font-semibold text-slate-500">
               Reporting Period:
             </span>
             <div className="relative flex-1 sm:flex-initial">
-              <Calendar className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#0D2B4E]" />
+              {isSwitchingPeriod ? (
+                <Loader2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-[#1F8A4C]" />
+              ) : (
+                <Calendar className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#0D2B4E]" />
+              )}
               <select
                 aria-label="Reporting period"
-                value={period}
-                onChange={(e) => setPeriod(e.target.value as PeriodOption)}
-                className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-8 text-xs font-semibold text-[#0D2B4E] outline-none transition-colors hover:border-[#1F8A4C] focus:border-[#1F8A4C] focus:bg-white sm:min-w-[235px]"
+                disabled={isSwitchingPeriod}
+                value={activePeriod}
+                onChange={(e) =>
+                  handleSelectPeriod(e.target.value as DashboardPeriod)
+                }
+                className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-8 text-xs font-semibold text-[#0D2B4E] outline-none transition-colors hover:border-[#1F8A4C] focus:border-[#1F8A4C] focus:bg-white disabled:opacity-60 sm:min-w-[235px]"
               >
                 {periodOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -739,7 +775,9 @@ export function AdminDashboard({
           </div>
           <div className="mt-3 flex flex-col items-start gap-1">
             <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#1F8A4C]">
-              ↑ {activeRate}% active
+              {data.newMembersInPeriod > 0
+                ? `↑ +${data.newMembersInPeriod} new (${activePeriodMeta.shortLabel})`
+                : `↑ ${activeRate}% active`}
             </span>
             <p className="text-[11px] text-slate-400">
               {isAllChurches ? "Across all branches" : "In this branch"}
@@ -770,9 +808,11 @@ export function AdminDashboard({
               ↑ +{firstTimerShare}% guests
             </span>
             <p className="text-[11px] text-slate-400">
+              {activePeriodMeta.shortLabel} (
               {isAllChurches
-                ? "This week (all branches)"
+                ? "all branches"
                 : `${data.totalFirstTimers} first-timers`}
+              )
             </p>
           </div>
         </Link>
@@ -800,7 +840,9 @@ export function AdminDashboard({
           </div>
           <div className="mt-2.5 flex flex-col items-start gap-1">
             <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#1F8A4C]">
-              Approved inflows
+              {data.financeFilteredByPeriod
+                ? activePeriodMeta.shortLabel
+                : "Approved inflows"}
             </span>
             <p className="text-[11px] text-slate-400">
               Offerings, tithes &amp; donations
@@ -831,7 +873,9 @@ export function AdminDashboard({
           </div>
           <div className="mt-2.5 flex flex-col items-start gap-1">
             <span className="inline-flex items-center rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-600">
-              Recorded outflows
+              {data.financeFilteredByPeriod
+                ? activePeriodMeta.shortLabel
+                : "Recorded outflows"}
             </span>
             <p className="text-[11px] text-slate-400">
               {isAllChurches ? "All churches" : "Branch expenses"}
@@ -1110,7 +1154,7 @@ export function AdminDashboard({
 
             <div className="space-y-2">
               <Link
-                href="/weekly-reports"
+                href="/reports?status=approved"
                 className="flex items-center justify-between rounded-lg bg-[#EAF7F0] px-3 py-2.5 transition-colors hover:bg-emerald-100/80"
               >
                 <div className="flex items-center gap-2.5">
@@ -1125,7 +1169,7 @@ export function AdminDashboard({
               </Link>
 
               <Link
-                href="/weekly-reports"
+                href="/reports?status=pending"
                 className="flex items-center justify-between rounded-lg bg-amber-50/90 px-3 py-2.5 transition-colors hover:bg-amber-100/80"
               >
                 <div className="flex items-center gap-2.5">
@@ -1140,7 +1184,7 @@ export function AdminDashboard({
               </Link>
 
               <Link
-                href="/weekly-reports"
+                href="/reports?status=rejected"
                 className="flex items-center justify-between rounded-lg bg-rose-50/90 px-3 py-2.5 transition-colors hover:bg-rose-100/80"
               >
                 <div className="flex items-center gap-2.5">
@@ -1161,7 +1205,7 @@ export function AdminDashboard({
               Total Reports
             </span>
             <Link
-              href="/weekly-reports"
+              href="/reports"
               className="text-sm font-bold text-[#0D2B4E] hover:text-[#1F8A4C]"
             >
               {totalReports}
@@ -1272,7 +1316,8 @@ export function AdminDashboard({
             <div className="flex min-w-0 items-center gap-2">
               <Activity className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
               <h2 className="truncate text-sm font-bold text-[#0D2B4E]">
-                Recent Activities ({isAllChurches ? "Ministry-Wide" : scopeBadgeLabel})
+                Recent Activities (
+                {isAllChurches ? "Ministry-Wide" : scopeBadgeLabel})
               </h2>
             </div>
             <Link
@@ -1288,7 +1333,7 @@ export function AdminDashboard({
             <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 py-8 text-center">
               <Activity className="h-6 w-6 text-slate-300" />
               <p className="mt-2 text-xs font-semibold text-slate-500">
-                No recent system activity logged yet
+                No activity logged for {activePeriodMeta.shortLabel}
               </p>
             </div>
           ) : (

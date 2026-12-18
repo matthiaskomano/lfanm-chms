@@ -1,6 +1,9 @@
 import { AlertCircle } from "lucide-react";
 import { getActiveChurchContext } from "@/lib/auth/church-context";
-import { getDashboardData } from "@/lib/dashboard/queries";
+import {
+  getDashboardData,
+  parseDashboardPeriod,
+} from "@/lib/dashboard/queries";
 import { AdminDashboard } from "@/components/dashboard/admin-dashboard";
 import { PastorDashboard } from "@/components/dashboard/pastor-dashboard";
 import { SecretaryDashboard } from "@/components/dashboard/secretary-dashboard";
@@ -10,6 +13,7 @@ export const dynamic = "force-dynamic";
 interface DashboardPageProps {
   searchParams?: Promise<{
     branch?: string | string[];
+    period?: string | string[];
   }>;
 }
 
@@ -25,6 +29,8 @@ export default async function DashboardPage({
   const branchParam = Array.isArray(rawBranchParam)
     ? rawBranchParam[0]
     : rawBranchParam;
+
+  const activePeriod = parseDashboardPeriod(resolvedParams?.period);
 
   // Strict server-side branch resolution:
   // - Central Admin can scope via ?branch=<uuid> (validated against registered branches) or ?branch=all
@@ -64,7 +70,11 @@ export default async function DashboardPage({
     );
   }
 
-  const data = await getDashboardData(effectiveChurchId, isCentralAdmin);
+  const data = await getDashboardData(
+    effectiveChurchId,
+    isCentralAdmin,
+    activePeriod
+  );
 
   return (
     <div className="min-w-0 w-full space-y-4">
@@ -74,6 +84,7 @@ export default async function DashboardPage({
           selectedChurchId={effectiveChurchId}
           activeChurch={effectiveActiveChurch}
           branches={branches}
+          selectedPeriod={activePeriod}
         />
       ) : profile.role === "pastor" ? (
         <PastorDashboard data={data} activeChurch={effectiveActiveChurch} />

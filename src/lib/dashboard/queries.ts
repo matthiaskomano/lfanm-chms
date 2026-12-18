@@ -1,5 +1,83 @@
-import { endOfWeek, format, isValid, parseISO, startOfWeek } from "date-fns";
+import {
+  endOfDay,
+  endOfMonth,
+  endOfWeek,
+  endOfYear,
+  format,
+  isValid,
+  parseISO,
+  startOfDay,
+  startOfMonth,
+  startOfWeek,
+  startOfYear,
+  subDays,
+} from "date-fns";
 import { createClient } from "@/lib/supabase/server";
+
+export type DashboardPeriod =
+  | "this_month"
+  | "this_week"
+  | "last_30_days"
+  | "this_year";
+
+export interface PeriodDateRange {
+  period: DashboardPeriod;
+  startDate: string;
+  endDate: string;
+  startIso: string;
+  endIso: string;
+}
+
+export function parseDashboardPeriod(
+  raw?: string | string[] | null
+): DashboardPeriod {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  switch (value) {
+    case "this_week":
+    case "last_30_days":
+    case "this_year":
+    case "this_month":
+      return value;
+    default:
+      return "this_month";
+  }
+}
+
+export function getPeriodDateRange(
+  period: DashboardPeriod,
+  referenceDate: Date = new Date()
+): PeriodDateRange {
+  let start: Date;
+  let end: Date;
+
+  switch (period) {
+    case "this_week":
+      start = startOfWeek(referenceDate, { weekStartsOn: 0 });
+      end = endOfWeek(referenceDate, { weekStartsOn: 0 });
+      break;
+    case "last_30_days":
+      start = subDays(referenceDate, 30);
+      end = referenceDate;
+      break;
+    case "this_year":
+      start = startOfYear(referenceDate);
+      end = endOfYear(referenceDate);
+      break;
+    case "this_month":
+    default:
+      start = startOfMonth(referenceDate);
+      end = endOfMonth(referenceDate);
+      break;
+  }
+
+  return {
+    period,
+    startDate: format(start, "yyyy-MM-dd"),
+    endDate: format(end, "yyyy-MM-dd"),
+    startIso: startOfDay(start).toISOString(),
+    endIso: endOfDay(end).toISOString(),
+  };
+}
 
 export interface FinancialSummary {
   offerings_lrd: number;
@@ -120,6 +198,9 @@ export interface DashboardAttendanceItem {
 }
 
 export interface DashboardData {
+  period: DashboardPeriod;
+  newMembersInPeriod: number;
+  financeFilteredByPeriod: boolean;
   totalMembers: number;
   activeMembers: number;
   latestAttendance: number;
@@ -199,8 +280,6 @@ function buildAttendanceTrend(
       });
   }
 
-  // Ministry-wide view: group attendance records by calendar week so all branches
-  // combine into clean weekly totals (e.g., "Nov 1–7", "Nov 8–14").
   const weeklyBuckets = new Map<
     string,
     {
@@ -245,13 +324,61 @@ function buildAttendanceTrend(
     }));
 }
 
+async function fetchFinancialSummaryWithFallback(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  churchId: string | null,
+  startDate: string,
+  endDate: string
+) {
+  const datedRes = await supabase.rpc("get_church_financial_summary", {
+    p_church_id: churchId,
+    p_start_date: startDate,
+    p_end_date: endDate,
+  });
+
+  if (!datedRes.error) {
+    return { data: datedRes.data, filteredByPeriod: true };
+  }
+
+  const fallbackRes = await supabase.rpc("get_church_financial_summary", {
+    p_church_id: churchId,
+  });
+
+  return { data: fallbackRes.data, filteredByPeriod: false };
+}
+
+async function fetchBranchComparisonWithFallback(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  startDate: string,
+  endDate: string
+) {
+  const datedRes = await supabase.rpc("get_branch_comparison_summary", {
+    p_start_date: startDate,
+    p_end_date: endDate,
+  });
+
+  if (!datedRes.error) {
+    return { data: datedRes.data, filteredByPeriod: true };
+  }
+
+  const fallbackRes = await supabase.rpc("get_branch_comparison_summary");
+  return { data: fallbackRes.data, filteredByPeriod: false };
+}
+
 export async function getDashboardData(
   churchId: string | null,
-  includeAudits: boolean
+  includeAudits: boolean,
+  period: DashboardPeriod = "this_month"
 ): Promise<DashboardData> {
   const supabase = await createClient();
-  const nowIso = new Date().toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const { startDate, endDate, startIso, endIso } = getPeriodDateRange(
+    period,
+    now
+  );
 
+  // Cumulative member headcount + period growth
   let totalMembersQuery = supabase
     .from("members")
     .select("id", { count: "exact", head: true });
@@ -259,26 +386,52 @@ export async function getDashboardData(
     .from("members")
     .select("id", { count: "exact", head: true })
     .eq("status", "active");
-  let attendanceQuery = supabase
+  let newMembersPeriodQuery = supabase
+    .from("members")
+    .select("id", { count: "exact", head: true })
+    .gte("created_at", startIso)
+    .lte("created_at", endIso);
+
+  // Period-scoped attendance for KPI & per-branch table
+  let periodAttendanceQuery = supabase
     .from("attendance_records")
     .select(
       "id, church_id, service_date, service_name, total_attendance, first_time_worshippers, married_couples"
     )
+    .gte("service_date", startDate)
+    .lte("service_date", endDate)
+    .order("service_date", { ascending: false })
+    .limit(200);
+
+  // Multi-week attendance up to period end so the 6w/12w trend line stays populated
+  let trendAttendanceQuery = supabase
+    .from("attendance_records")
+    .select(
+      "id, church_id, service_date, service_name, total_attendance, first_time_worshippers, married_couples"
+    )
+    .lte("service_date", endDate)
     .order("service_date", { ascending: false })
     .limit(churchId ? 24 : 120);
+
+  // Period-scoped weekly reports
   let reportsQuery = supabase
     .from("weekly_reports")
     .select(
       "id, church_id, report_ref, reporting_period, service_date, status, total_attendance, preacher_name, rejection_reason, updated_at"
     )
+    .gte("service_date", startDate)
+    .lte("service_date", endDate)
     .order("service_date", { ascending: false })
     .limit(200);
+
+  // Upcoming events remain forward-looking from today
   let eventsQuery = supabase
     .from("events")
     .select("id, church_id, title, event_date, location")
     .gte("event_date", nowIso)
     .order("event_date", { ascending: true })
     .limit(6);
+
   let recentMembersQuery = supabase
     .from("members")
     .select(
@@ -286,32 +439,55 @@ export async function getDashboardData(
     )
     .order("created_at", { ascending: false })
     .limit(6);
+
+  // Period-scoped audit feed
   let auditQuery = supabase
     .from("audit_logs")
     .select(
       "id, church_id, action, record_type, created_at, profiles(full_name)"
     )
+    .gte("created_at", startIso)
+    .lte("created_at", endIso)
     .order("created_at", { ascending: false })
     .limit(8);
 
   if (churchId) {
     totalMembersQuery = totalMembersQuery.eq("church_id", churchId);
     activeMembersQuery = activeMembersQuery.eq("church_id", churchId);
-    attendanceQuery = attendanceQuery.eq("church_id", churchId);
+    newMembersPeriodQuery = newMembersPeriodQuery.eq("church_id", churchId);
+    periodAttendanceQuery = periodAttendanceQuery.eq("church_id", churchId);
+    trendAttendanceQuery = trendAttendanceQuery.eq("church_id", churchId);
     reportsQuery = reportsQuery.eq("church_id", churchId);
     eventsQuery = eventsQuery.eq("church_id", churchId);
     recentMembersQuery = recentMembersQuery.eq("church_id", churchId);
     auditQuery = auditQuery.eq("church_id", churchId);
   }
 
+  // Ministry-wide period report & attendance rollups for Branch Performance table
   const branchReportCountQuery = includeAudits
-    ? supabase.from("weekly_reports").select("church_id, status")
+    ? supabase
+        .from("weekly_reports")
+        .select("church_id, status")
+        .gte("service_date", startDate)
+        .lte("service_date", endDate)
+    : null;
+
+  const branchAttendancePeriodQuery = includeAudits
+    ? supabase
+        .from("attendance_records")
+        .select("church_id, service_date, total_attendance")
+        .gte("service_date", startDate)
+        .lte("service_date", endDate)
+        .order("service_date", { ascending: false })
+        .limit(300)
     : null;
 
   const [
     totalMembersRes,
     activeMembersRes,
-    attendanceRes,
+    newMembersPeriodRes,
+    periodAttendanceRes,
+    trendAttendanceRes,
     reportsRes,
     eventsRes,
     financeRes,
@@ -319,23 +495,28 @@ export async function getDashboardData(
     auditRes,
     branchCompRes,
     branchReportCountRes,
+    branchAttendancePeriodRes,
   ] = await Promise.all([
     totalMembersQuery,
     activeMembersQuery,
-    attendanceQuery,
+    newMembersPeriodQuery,
+    periodAttendanceQuery,
+    trendAttendanceQuery,
     reportsQuery,
     eventsQuery,
-    supabase.rpc("get_church_financial_summary", { p_church_id: churchId }),
+    fetchFinancialSummaryWithFallback(supabase, churchId, startDate, endDate),
     recentMembersQuery,
     includeAudits ? auditQuery : Promise.resolve({ data: [] }),
     includeAudits
-      ? supabase.rpc("get_branch_comparison_summary")
-      : Promise.resolve({ data: [] }),
+      ? fetchBranchComparisonWithFallback(supabase, startDate, endDate)
+      : Promise.resolve({ data: [], filteredByPeriod: false }),
     branchReportCountQuery ?? Promise.resolve({ data: [] }),
+    branchAttendancePeriodQuery ?? Promise.resolve({ data: [] }),
   ]);
 
-  // Count total submitted/approved/rejected reports per branch for the Branch Performance table
+  // Period-scoped report counts per branch
   const reportCountByBranch = new Map<string, number>();
+  const pendingCountByBranch = new Map<string, number>();
   const rawBranchReports = (branchReportCountRes.data ?? []) as Array<{
     church_id: string;
     status: string;
@@ -346,12 +527,37 @@ export async function getDashboardData(
       row.church_id,
       (reportCountByBranch.get(row.church_id) ?? 0) + 1
     );
+    if (row.status === "submitted" || row.status === "under_review") {
+      pendingCountByBranch.set(
+        row.church_id,
+        (pendingCountByBranch.get(row.church_id) ?? 0) + 1
+      );
+    }
+  }
+
+  // Latest service attendance per branch inside the active reporting period
+  const periodLatestAttendanceByBranch = new Map<string, number>();
+  const rawBranchAttendance = (branchAttendancePeriodRes.data ?? []) as Array<{
+    church_id: string;
+    service_date: string;
+    total_attendance: number | null;
+  }>;
+  for (const row of rawBranchAttendance) {
+    if (!row.church_id) continue;
+    if (!periodLatestAttendanceByBranch.has(row.church_id)) {
+      periodLatestAttendanceByBranch.set(
+        row.church_id,
+        Number(row.total_attendance ?? 0)
+      );
+    }
   }
 
   const branchComparison: BranchComparisonItem[] =
     includeAudits && Array.isArray(branchCompRes.data)
       ? branchCompRes.data.map((row) => {
           const cid = String(row.church_id);
+          const periodAttendance = periodLatestAttendanceByBranch.get(cid) ?? 0;
+
           return {
             church_id: cid,
             church_name: String(row.church_name ?? ""),
@@ -363,8 +569,10 @@ export async function getDashboardData(
             logo_url: row.logo_url ? String(row.logo_url) : null,
             total_members: Number(row.total_members ?? 0),
             active_members: Number(row.active_members ?? 0),
-            latest_attendance: Number(row.latest_attendance ?? 0),
-            pending_reports: Number(row.pending_reports ?? 0),
+            latest_attendance: branchCompRes.filteredByPeriod
+              ? Number(row.latest_attendance ?? 0)
+              : periodAttendance,
+            pending_reports: pendingCountByBranch.get(cid) ?? 0,
             total_reports: reportCountByBranch.get(cid) ?? 0,
             total_income_lrd: Number(row.total_income_lrd ?? 0),
             expenditure_lrd: Number(row.expenditure_lrd ?? 0),
@@ -398,8 +606,15 @@ export async function getDashboardData(
     branchNameMap.set(b.church_id, b.branch_name || b.church_name);
   }
 
-  const attendanceRows = (
-    (attendanceRes.data ?? []) as DashboardAttendanceItem[]
+  const periodAttendanceRows = (
+    (periodAttendanceRes.data ?? []) as DashboardAttendanceItem[]
+  ).map((row) => ({
+    ...row,
+    branch_name: branchNameMap.get(row.church_id),
+  }));
+
+  const trendAttendanceRows = (
+    (trendAttendanceRes.data ?? []) as DashboardAttendanceItem[]
   ).map((row) => ({
     ...row,
     branch_name: branchNameMap.get(row.church_id),
@@ -412,19 +627,20 @@ export async function getDashboardData(
     })
   );
 
-  // When viewing "All Churches" (churchId === null), sum each branch's latest service
-  // so consolidated attendance reflects all branches without double-counting multiple services
-  // from a single branch.
+  // Period-scoped latest attendance:
+  // - Single branch: latest recorded service within the selected period
+  // - All churches: sum of each branch's latest service within the selected period
   const latestAttendance = churchId
-    ? (attendanceRows[0]?.total_attendance ?? 0)
+    ? (periodAttendanceRows[0]?.total_attendance ?? 0)
     : branchComparison.reduce((sum, b) => sum + (b.latest_attendance ?? 0), 0);
 
-  const totalFirstTimers = attendanceRows
-    .slice(0, 8)
-    .reduce((acc, row) => acc + (row.first_time_worshippers ?? 0), 0);
+  const totalFirstTimers = periodAttendanceRows.reduce(
+    (acc, row) => acc + (row.first_time_worshippers ?? 0),
+    0
+  );
 
   const attendanceTrend = buildAttendanceTrend(
-    attendanceRows,
+    trendAttendanceRows,
     churchId === null
   );
 
@@ -460,8 +676,6 @@ export async function getDashboardData(
     ? financeRes.data[0]
     : financeRes.data;
 
-  // get_church_financial_summary(p_church_id) already aggregates approved weekly reports,
-  // standalone ledger entries, and direct expenses without double counting.
   let financialSummary: FinancialSummary = { ...EMPTY_FINANCE };
   if (rawFin) {
     const offerings_lrd = Number(rawFin.offerings_lrd ?? 0);
@@ -549,6 +763,9 @@ export async function getDashboardData(
   }));
 
   return {
+    period,
+    newMembersInPeriod: newMembersPeriodRes.count ?? 0,
+    financeFilteredByPeriod: financeRes.filteredByPeriod,
     totalMembers: totalMembersRes.count ?? 0,
     activeMembers: activeMembersRes.count ?? 0,
     latestAttendance,
@@ -561,7 +778,7 @@ export async function getDashboardData(
     upcomingEvents,
     recentAudits,
     recentMembers,
-    recentAttendance: attendanceRows.slice(0, 5),
+    recentAttendance: periodAttendanceRows.slice(0, 5),
     branchComparison,
     branchPerformance,
   };
