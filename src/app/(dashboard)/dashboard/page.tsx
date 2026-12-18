@@ -8,7 +8,9 @@ import { SecretaryDashboard } from "@/components/dashboard/secretary-dashboard";
 export const dynamic = "force-dynamic";
 
 interface DashboardPageProps {
-  searchParams?: Promise<{ branch?: string | string[] }>;
+  searchParams?: Promise<{
+    branch?: string | string[];
+  }>;
 }
 
 export default async function DashboardPage({
@@ -65,7 +67,7 @@ export default async function DashboardPage({
   const data = await getDashboardData(effectiveChurchId, isCentralAdmin);
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="min-w-0 w-full space-y-4">
       {isCentralAdmin ? (
         <AdminDashboard
           data={data}

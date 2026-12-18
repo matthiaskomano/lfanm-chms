@@ -1,46 +1,60 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { endOfWeek, format, parseISO, startOfWeek } from "date-fns";
+import {
+  endOfMonth,
+  endOfWeek,
+  format,
+  formatDistanceToNow,
+  parseISO,
+  startOfMonth,
+  startOfWeek,
+  subDays,
+} from "date-fns";
 import { toast } from "sonner";
 import {
+  Activity,
   ArrowRight,
-  ArrowUpRight,
+  BarChart3,
   Building2,
-  CalendarCheck,
+  Calendar,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
   Clock,
+  Coins,
   FileText,
-  Globe,
-  History,
-  Landmark,
+  Layers,
   Loader2,
-  MapPin,
-  Receipt,
+  PieChart as PieChartIcon,
+  Plus,
+  Scale,
   Shield,
-  TrendingDown,
   TrendingUp,
   Users,
-  Wallet,
+  XCircle,
 } from "lucide-react";
-import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
-import { setActiveBranchAction } from "@/app/actions/branch-context";
-import { Badge } from "@/components/ui/badge";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { setActiveBranchAction } from "@/app/actions/branch-context";
 import type { DashboardData } from "@/lib/dashboard/queries";
 import { AttendanceChart } from "./attendance-chart";
 
 type CurrencyCode = "USD" | "LRD";
+type PeriodOption = "this_month" | "this_week" | "last_30_days" | "this_year";
+type TrendWindow = "6w" | "12w" | "all";
 
 export interface AdminBranchOption {
   id: string;
@@ -64,24 +78,45 @@ interface FinancialTotals {
   offerings: number;
   tithes: number;
   donations: number;
+  otherPrograms: number;
   expenditure: number;
   grossIncome: number;
-  totalIncome: number;
   balance: number;
 }
 
-function formatCurrency(amount: number, currency: CurrencyCode = "USD") {
-  if (currency === "LRD") {
-    return `L$${new Intl.NumberFormat("en-US", {
-      maximumFractionDigits: 0,
-    }).format(amount)}`;
-  }
+interface NormalizedTrendPoint {
+  label: string;
+  attendance: number;
+}
 
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
+interface NormalizedBranchStat {
+  id: string;
+  name: string;
+  members: number | null;
+  attendance: number | null;
+  incomeUsd: number | null;
+  reports: number | null;
+  status: "active" | "inactive";
+}
+
+function formatDualCurrency(amount: number, currency: CurrencyCode) {
+  const formatted = new Intl.NumberFormat("en-US", {
     maximumFractionDigits: 0,
-  }).format(amount);
+  }).format(Math.round(amount));
+  return `${currency} ${formatted}`;
+}
+
+function formatShortUsd(amount: number) {
+  return `$${new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: 0,
+  }).format(Math.round(amount))}`;
+}
+
+function formatCompactCurrency(amount: number, currency: CurrencyCode) {
+  const formatted = new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: 0,
+  }).format(Math.round(amount));
+  return currency === "USD" ? `$${formatted}` : `L$${formatted}`;
 }
 
 function pickNumber(
@@ -95,6 +130,19 @@ function pickNumber(
         const parsed = Number(value);
         if (!Number.isNaN(parsed)) return parsed;
       }
+    }
+  }
+  return undefined;
+}
+
+function pickString(
+  source: Record<string, unknown>,
+  keys: string[]
+): string | undefined {
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.trim();
     }
   }
   return undefined;
@@ -140,6 +188,16 @@ function extractFinancialTotals(
       ...(currency === "USD" ? ["donations", "totalDonations"] : []),
     ]) ?? 0;
 
+  const otherPrograms =
+    pickNumber(sources, [
+      `other_programs${suffix}`,
+      `other${suffix}`,
+      `special_offerings${suffix}`,
+      ...(currency === "USD"
+        ? ["otherPrograms", "other_programs", "other"]
+        : []),
+    ]) ?? 0;
+
   const expenditure =
     pickNumber(sources, [
       `expenditure${suffix}`,
@@ -160,20 +218,56 @@ function extractFinancialTotals(
   const grossIncome =
     explicitIncome !== undefined
       ? explicitIncome
-      : offerings + tithes + donations;
+      : offerings + tithes + donations + otherPrograms;
 
-  const totalIncome = grossIncome - expenditure;
   const balance = grossIncome - expenditure;
 
   return {
     offerings,
     tithes,
     donations,
+    otherPrograms,
     expenditure,
     grossIncome,
-    totalIncome,
     balance,
   };
+}
+
+function normalizeAttendanceTrend(raw: unknown): NormalizedTrendPoint[] {
+  if (!Array.isArray(raw)) return [];
+  const points: NormalizedTrendPoint[] = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const label = pickString(record, [
+      "label",
+      "week",
+      "weekLabel",
+      "week_label",
+      "period",
+      "date",
+      "service_date",
+      "name",
+    ]);
+    const attendance = pickNumber(
+      [record],
+      [
+        "attendance",
+        "total",
+        "totalAttendance",
+        "total_attendance",
+        "count",
+        "adults_and_children",
+        "value",
+      ]
+    );
+    if (label && attendance !== undefined) {
+      points.push({ label, attendance });
+    }
+  }
+
+  return points;
 }
 
 function formatModuleLabel(recordType: string) {
@@ -184,32 +278,55 @@ function formatModuleLabel(recordType: string) {
     .join(" ");
 }
 
-function getActionBadgeStyle(action: string) {
-  const normalized = action.toLowerCase();
-  if (
-    normalized.includes("delete") ||
-    normalized.includes("reject") ||
-    normalized.includes("revers")
-  ) {
-    return "border-rose-200 bg-rose-50 text-rose-700";
+function formatActivityTitle(
+  action: string,
+  recordType: string,
+  userName: string
+) {
+  const cleanAction = action.replace(/_/g, " ").toLowerCase();
+  const moduleLabel = formatModuleLabel(recordType);
+  return `${moduleLabel} ${cleanAction} — ${userName}`;
+}
+
+function getActivityIconStyle(action: string, recordType: string) {
+  const a = action.toLowerCase();
+  const r = recordType.toLowerCase();
+
+  if (r.includes("finance") || r.includes("offering") || r.includes("expense")) {
+    return {
+      icon: Coins,
+      classes: "bg-amber-50 text-amber-600 border-amber-200/70",
+    };
   }
-  if (
-    normalized.includes("approve") ||
-    normalized.includes("create") ||
-    normalized.includes("insert")
-  ) {
-    return "border-emerald-200 bg-emerald-50 text-[#186043]";
+  if (r.includes("member")) {
+    return {
+      icon: Users,
+      classes: "bg-violet-50 text-violet-600 border-violet-200/70",
+    };
   }
-  if (normalized.includes("update") || normalized.includes("edit")) {
-    return "border-sky-200 bg-sky-50 text-sky-700";
+  if (a.includes("approve") || a.includes("create") || a.includes("insert")) {
+    return {
+      icon: CheckCircle2,
+      classes: "bg-emerald-50 text-[#1F8A4C] border-emerald-200/70",
+    };
   }
-  return "border-slate-200 bg-slate-50 text-slate-700";
+  if (a.includes("delete") || a.includes("reject")) {
+    return {
+      icon: XCircle,
+      classes: "bg-rose-50 text-rose-600 border-rose-200/70",
+    };
+  }
+  return {
+    icon: FileText,
+    classes: "bg-sky-50 text-[#1D548B] border-sky-200/70",
+  };
 }
 
 const DONUT_COLORS = {
-  offerings: "#2E8B57",
-  tithes: "#1D548B",
-  donations: "#F59E0B",
+  offerings: "#22A06B",
+  tithes: "#1D7AFC",
+  donations: "#8B5CF6",
+  otherPrograms: "#F59E0B",
 };
 
 export function AdminDashboard({
@@ -222,15 +339,54 @@ export function AdminDashboard({
   const [isSwitching, startTransition] = useTransition();
   const [failedLogoSrcs, setFailedLogoSrcs] = useState<string[]>([]);
   const [bannerError, setBannerError] = useState(false);
-  const [currency, setCurrency] = useState<CurrencyCode>("USD");
+  const [donutCurrency, setDonutCurrency] = useState<CurrencyCode>("USD");
+  const [period, setPeriod] = useState<PeriodOption>("this_month");
+  const [trendWindow, setTrendWindow] = useState<TrendWindow>("6w");
 
-  const today = new Date();
-  const weekStart = startOfWeek(today, { weekStartsOn: 0 });
-  const weekEnd = endOfWeek(today, { weekStartsOn: 0 });
-  const reportingRange = `${format(weekStart, "MMM d")} – ${format(
-    weekEnd,
-    "MMM d, yyyy"
-  )}`;
+  const today = useMemo(() => new Date(), []);
+
+  const periodOptions = useMemo(() => {
+    const monthStart = startOfMonth(today);
+    const monthEnd = endOfMonth(today);
+    const weekStart = startOfWeek(today, { weekStartsOn: 0 });
+    const weekEnd = endOfWeek(today, { weekStartsOn: 0 });
+    const last30Start = subDays(today, 30);
+
+    return [
+      {
+        value: "this_month" as const,
+        label: `This Month (${format(monthStart, "MMM d")} – ${format(
+          monthEnd,
+          "MMM d, yyyy"
+        )})`,
+        shortLabel: "This Month",
+      },
+      {
+        value: "this_week" as const,
+        label: `This Week (${format(weekStart, "MMM d")} – ${format(
+          weekEnd,
+          "MMM d, yyyy"
+        )})`,
+        shortLabel: "This Week",
+      },
+      {
+        value: "last_30_days" as const,
+        label: `Last 30 Days (${format(last30Start, "MMM d")} – ${format(
+          today,
+          "MMM d, yyyy"
+        )})`,
+        shortLabel: "Last 30 Days",
+      },
+      {
+        value: "this_year" as const,
+        label: `This Year (${format(today, "yyyy")})`,
+        shortLabel: format(today, "yyyy"),
+      },
+    ];
+  }, [today]);
+
+  const activePeriodMeta =
+    periodOptions.find((item) => item.value === period) ?? periodOptions[0];
 
   const isAllChurches = !selectedChurchId || !activeChurch;
   const activeBranchesCount = branches.filter(
@@ -258,162 +414,233 @@ export function AdminDashboard({
     });
   };
 
-  const fin = extractFinancialTotals(data.financialSummary, currency);
+  // Extract both USD and LRD simultaneously for the dual-currency KPI cards
+  const finUsd = extractFinancialTotals(data.financialSummary, "USD");
+  const finLrd = extractFinancialTotals(data.financialSummary, "LRD");
+  const activeDonutFin = donutCurrency === "USD" ? finUsd : finLrd;
+
   const activeRate =
     data.totalMembers > 0
-      ? Math.round((data.activeMembers / data.totalMembers) * 100)
-      : 0;
+      ? ((data.activeMembers / data.totalMembers) * 100).toFixed(1)
+      : "0.0";
 
-  const hasIncome = fin.grossIncome > 0;
-  const financeChartData = hasIncome
-    ? [
-        {
-          name: "Offerings",
-          value: fin.offerings,
-          color: DONUT_COLORS.offerings,
-        },
-        {
-          name: "Tithes",
-          value: fin.tithes,
-          color: DONUT_COLORS.tithes,
-        },
-        {
-          name: "Donations",
-          value: fin.donations,
-          color: DONUT_COLORS.donations,
-        },
-      ]
-    : [{ name: "No income recorded", value: 1, color: "#E2E8F0" }];
+  const firstTimerShare =
+    data.latestAttendance > 0
+      ? ((data.totalFirstTimers / data.latestAttendance) * 100).toFixed(1)
+      : "0.0";
 
-  const getShare = (amount: number) =>
-    hasIncome ? `${Math.round((amount / fin.grossIncome) * 100)}%` : "0%";
-
-  const kpiCards = [
+  const hasDonutIncome = activeDonutFin.grossIncome > 0;
+  const donutCategories = [
     {
-      title: isAllChurches ? "Registered Branches" : "Branch Scope",
-      value: isAllChurches
-        ? branches.length.toLocaleString()
-        : activeChurch.branch_code,
-      meta: isAllChurches
-        ? `${activeBranchesCount} active across ministry`
-        : activeChurch.status === "active"
-          ? "Active church branch"
-          : "Inactive church branch",
-      metaTone:
-        isAllChurches || activeChurch.status === "active"
-          ? "text-[#2E8B57]"
-          : "text-amber-600",
-      href: "/branches",
-      icon: Building2,
-      iconBg: "bg-[#0D2B4E]/10 text-[#0D2B4E]",
-      isExpense: false,
+      name: "Offerings",
+      value: activeDonutFin.offerings,
+      color: DONUT_COLORS.offerings,
     },
     {
-      title: isAllChurches ? "Total Members (All)" : "Branch Members",
-      value: data.totalMembers.toLocaleString(),
-      meta: `${data.activeMembers.toLocaleString()} active (${activeRate}%)`,
-      metaTone: "text-[#2E8B57]",
-      href: "/membership",
-      icon: Users,
-      iconBg: "bg-sky-50 text-[#123B6D]",
-      isExpense: false,
+      name: "Tithes",
+      value: activeDonutFin.tithes,
+      color: DONUT_COLORS.tithes,
     },
     {
-      title: "Weekly Attendance",
-      value: data.latestAttendance.toLocaleString(),
-      meta: `${data.totalFirstTimers.toLocaleString()} first-time worshippers`,
-      metaTone: "text-[#2E8B57]",
-      href: "/attendance",
-      icon: CalendarCheck,
-      iconBg: "bg-emerald-50 text-[#2E8B57]",
-      isExpense: false,
+      name: "Donations",
+      value: activeDonutFin.donations,
+      color: DONUT_COLORS.donations,
     },
     {
-      title: `Total Income (${currency})`,
-      value: formatCurrency(fin.totalIncome, currency),
-      meta:
-        fin.expenditure > 0
-          ? `Gross ${formatCurrency(fin.grossIncome, currency)} less expenses`
-          : "Offerings, tithes & donations",
-      metaTone: fin.totalIncome >= 0 ? "text-[#1D548B]" : "text-rose-600",
-      href: "/finance",
-      icon: Landmark,
-      iconBg: "bg-indigo-50 text-indigo-600",
-      isExpense: false,
-    },
-    {
-      title: `Total Expenses (${currency})`,
-      value: formatCurrency(fin.expenditure, currency),
-      meta: "Deducted from total income",
-      metaTone: "text-rose-600",
-      href: "/expenses",
-      icon: Receipt,
-      iconBg: "bg-rose-50 text-rose-600",
-      isExpense: true,
-    },
-    {
-      title: `Available Balance (${currency})`,
-      value: formatCurrency(fin.balance, currency),
-      meta: `After ${formatCurrency(fin.expenditure, currency)} expenses`,
-      metaTone: fin.balance >= 0 ? "text-[#2E8B57]" : "text-rose-600",
-      href: "/finance",
-      icon: Wallet,
-      iconBg:
-        fin.balance >= 0
-          ? "bg-emerald-50 text-[#2E8B57]"
-          : "bg-rose-50 text-rose-600",
-      isExpense: false,
+      name: "Other Programs",
+      value: activeDonutFin.otherPrograms,
+      color: DONUT_COLORS.otherPrograms,
     },
   ];
 
+  const donutChartData = hasDonutIncome
+    ? donutCategories.filter((item) => item.value > 0)
+    : [{ name: "No income recorded", value: 1, color: "#E2E8F0" }];
+
+  const getDonutPercent = (amount: number) =>
+    hasDonutIncome
+      ? `${((amount / activeDonutFin.grossIncome) * 100).toFixed(1)}%`
+      : "0.0%";
+
+  // Normalize attendance trend points for the green area/line chart
+  const normalizedTrend = useMemo(
+    () => normalizeAttendanceTrend(data.attendanceTrend),
+    [data.attendanceTrend]
+  );
+
+  const visibleTrend = useMemo(() => {
+    if (trendWindow === "6w") return normalizedTrend.slice(-6);
+    if (trendWindow === "12w") return normalizedTrend.slice(-12);
+    return normalizedTrend;
+  }, [normalizedTrend, trendWindow]);
+
+  // Safely read Approved / Pending / Rejected report counts from data.reportCounts
+  const reportCountsRaw = (
+    data.reportCounts && typeof data.reportCounts === "object"
+      ? data.reportCounts
+      : {}
+  ) as Record<string, unknown>;
+
+  const pendingReports =
+    pickNumber(
+      [reportCountsRaw],
+      ["pendingApproval", "pending", "pendingReview", "pending_approval"]
+    ) ?? 0;
+  const approvedReports =
+    pickNumber(
+      [reportCountsRaw],
+      ["approved", "approvedCount", "approved_count"]
+    ) ?? 0;
+  const rejectedReports =
+    pickNumber(
+      [reportCountsRaw],
+      ["rejected", "rejectedCount", "rejected_count"]
+    ) ?? 0;
+  const totalReports =
+    pickNumber(
+      [reportCountsRaw],
+      ["total", "totalReports", "total_reports"]
+    ) ?? approvedReports + pendingReports + rejectedReports;
+
+  // Safely read per-branch performance stats if returned by queries.ts, falling back to registered branches
+  const dataRecord = data as unknown as Record<string, unknown>;
+  const rawBranchStats = Array.isArray(dataRecord.branchPerformance)
+    ? (dataRecord.branchPerformance as Array<Record<string, unknown>>)
+    : Array.isArray(dataRecord.branchStats)
+      ? (dataRecord.branchStats as Array<Record<string, unknown>>)
+      : [];
+
+  const branchPerformanceRows: NormalizedBranchStat[] = useMemo(() => {
+    if (rawBranchStats.length > 0) {
+      return rawBranchStats.map((row, idx) => ({
+        id:
+          pickString(row, ["id", "church_id", "branch_id"]) ??
+          `branch-${idx + 1}`,
+        name:
+          pickString(row, ["branch_name", "name", "church_name"]) ??
+          `Branch ${idx + 1}`,
+        members: pickNumber([row], ["members", "totalMembers", "member_count"]) ?? null,
+        attendance:
+          pickNumber([row], ["attendance", "latestAttendance", "weekly_attendance"]) ??
+          null,
+        incomeUsd:
+          pickNumber([row], ["incomeUsd", "income_usd", "income", "total_income_usd"]) ??
+          null,
+        reports:
+          pickNumber([row], ["reports", "reportCount", "reports_count"]) ?? null,
+        status:
+          pickString(row, ["status"]) === "inactive" ? "inactive" : "active",
+      }));
+    }
+
+    return branches.map((branch) => ({
+      id: branch.id,
+      name: branch.branch_name || branch.name,
+      members:
+        !isAllChurches && activeChurch?.id === branch.id
+          ? data.totalMembers
+          : null,
+      attendance:
+        !isAllChurches && activeChurch?.id === branch.id
+          ? data.latestAttendance
+          : null,
+      incomeUsd:
+        !isAllChurches && activeChurch?.id === branch.id
+          ? finUsd.grossIncome
+          : null,
+      reports:
+        !isAllChurches && activeChurch?.id === branch.id ? totalReports : null,
+      status: branch.status,
+    }));
+  }, [
+    rawBranchStats,
+    branches,
+    isAllChurches,
+    activeChurch,
+    data.totalMembers,
+    data.latestAttendance,
+    finUsd.grossIncome,
+    totalReports,
+  ]);
+
+  const scopeBadgeLabel = isAllChurches
+    ? "All Churches"
+    : activeChurch.branch_name || activeChurch.name;
+
   return (
-    <div className="space-y-6">
-      {/* Prominent Central Admin Branch Selector Bar */}
-      <section className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_2px_10px_rgba(13,43,78,0.04)] sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <div
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-              isAllChurches
-                ? "bg-[#0D2B4E] text-white"
-                : "bg-[#2E8B57] text-white"
-            }`}
-          >
-            {isAllChurches ? (
-              <Globe className="h-5 w-5" />
+    <div className="space-y-4">
+      {/* 1. Ministry Hero Banner with Building Photo */}
+      <section className="relative overflow-hidden rounded-2xl bg-[#0A2240] px-5 py-5 text-white shadow-md sm:px-7 sm:py-6">
+        {!bannerError && (
+          <img
+            src="/church-banner.jpg"
+            alt="Life for All Nations Ministry"
+            onError={() => setBannerError(true)}
+            className="pointer-events-none absolute inset-y-0 right-0 h-full w-full object-cover object-center opacity-70 sm:w-[62%]"
+          />
+        )}
+        {/* Smooth navy-to-photo fade matching the mockup */}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#091E3A] via-[#0B264A]/92 via-50% to-[#0B264A]/20" />
+
+        <div className="relative z-10 flex items-center gap-4 sm:gap-5">
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-amber-300/80 bg-[#0A2240] shadow-lg ring-2 ring-white/20 sm:h-[72px] sm:w-[72px]">
+            {activeLogoSrc ? (
+              <img
+                src={activeLogoSrc}
+                alt={activeChurch?.name ?? "Life for All Nations Ministry"}
+                className="h-full w-full object-cover"
+                onError={() =>
+                  setFailedLogoSrcs((prev) =>
+                    prev.includes(activeLogoSrc)
+                      ? prev
+                      : [...prev, activeLogoSrc]
+                  )
+                }
+              />
             ) : (
-              <Building2 className="h-5 w-5" />
+              <Shield className="h-8 w-8 text-amber-300" />
             )}
           </div>
+
           <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Active Dashboard Scope
-            </p>
-            <p className="truncate text-sm font-bold text-[#0D2B4E]">
+            <h1 className="truncate text-xl font-bold tracking-tight text-white drop-shadow-xs sm:text-2xl md:text-[26px]">
               {isAllChurches
-                ? `Consolidated View · All Churches (${branches.length})`
-                : `${activeChurch.branch_name || activeChurch.name} (${activeChurch.branch_code})`}
+                ? "Life for All Nations Ministry"
+                : activeChurch.name}
+            </h1>
+            <p className="mt-1 truncate text-xs font-medium text-sky-100/95 sm:text-sm">
+              {isAllChurches
+                ? "The Center of Testimony, Gbatu's Quarter, Ganta, Nimba County, Liberia."
+                : activeChurch.location
+                  ? `${activeChurch.branch_name ? `${activeChurch.branch_name}, ` : ""}${activeChurch.location}`
+                  : `${activeChurch.branch_code} · Church Branch Overview`}
             </p>
           </div>
         </div>
+      </section>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {branches.length > 0 && (
-            <div className="relative flex flex-1 items-center sm:flex-initial">
+      {/* 2. Filter & Action Strip: Viewing | Reporting Period | + Add Church Branch */}
+      <section className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-white px-4 py-2.5 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
+          {/* Viewing Branch Dropdown */}
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 text-xs font-semibold text-slate-500">
+              Viewing:
+            </span>
+            <div className="relative flex-1 sm:flex-initial">
               {isSwitching ? (
-                <Loader2 className="pointer-events-none absolute left-3 h-4 w-4 animate-spin text-[#2E8B57]" />
+                <Loader2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-[#1F8A4C]" />
               ) : (
-                <Building2 className="pointer-events-none absolute left-3 h-4 w-4 text-[#2E8B57]" />
+                <Layers className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#0D2B4E]" />
               )}
               <select
-                aria-label="Filter dashboard by church branch"
+                aria-label="Viewing church scope"
                 disabled={isSwitching}
                 value={selectedChurchId ?? "all"}
                 onChange={(e) => handleSelectBranch(e.target.value)}
-                className="h-10 w-full cursor-pointer appearance-none rounded-xl border border-slate-200 bg-slate-50/80 pl-9 pr-9 text-xs font-semibold text-[#0D2B4E] outline-none transition-colors hover:border-[#2E8B57] focus:border-[#2E8B57] focus:bg-white disabled:opacity-60 sm:w-64"
+                className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-8 text-xs font-semibold text-[#0D2B4E] outline-none transition-colors hover:border-[#1F8A4C] focus:border-[#1F8A4C] focus:bg-white disabled:opacity-60 sm:min-w-[215px]"
               >
-                <option value="all">
-                  All Churches — Consolidated ({branches.length})
-                </option>
+                <option value="all">All Churches (Ministry-Wide)</option>
                 {branches.map((branch) => (
                   <option key={branch.id} value={branch.id}>
                     {branch.branch_name || branch.name} ({branch.branch_code})
@@ -421,179 +648,363 @@ export function AdminDashboard({
                   </option>
                 ))}
               </select>
-              <ChevronDown className="pointer-events-none absolute right-3 h-4 w-4 text-slate-400" />
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             </div>
-          )}
+          </div>
 
-          {!isAllChurches && (
-            <button
-              type="button"
-              disabled={isSwitching}
-              onClick={() => handleSelectBranch("all")}
-              className="h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-[#0D2B4E] transition-colors hover:border-[#0D2B4E] hover:bg-slate-50"
-            >
-              View All Churches
-            </button>
-          )}
+          <span className="hidden h-5 w-px bg-slate-200 sm:block" />
 
-          <Link
-            href="/branches"
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0D2B4E] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#123B6D]"
-          >
-            <Building2 className="h-3.5 w-3.5" />
-            <span>Manage Branches</span>
-          </Link>
+          {/* Reporting Period Dropdown */}
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 text-xs font-semibold text-slate-500">
+              Reporting Period:
+            </span>
+            <div className="relative flex-1 sm:flex-initial">
+              <Calendar className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#0D2B4E]" />
+              <select
+                aria-label="Reporting period"
+                value={period}
+                onChange={(e) => setPeriod(e.target.value as PeriodOption)}
+                className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-8 text-xs font-semibold text-[#0D2B4E] outline-none transition-colors hover:border-[#1F8A4C] focus:border-[#1F8A4C] focus:bg-white sm:min-w-[235px]"
+              >
+                {periodOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            </div>
+          </div>
         </div>
+
+        <Link
+          href="/branches"
+          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#1F8A4C] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#18703D]"
+        >
+          <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+          <span>Add Church Branch</span>
+        </Link>
       </section>
 
-      {/* Dynamic Ministry / Branch Hero Banner */}
-      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#0A2547] via-[#123B6D] to-[#1D548B] px-5 py-6 text-white shadow-md sm:px-7">
-        {!bannerError && (
-          <img
-            src="/church-banner.jpg"
-            alt="Life for All Nations Ministry"
-            onError={() => setBannerError(true)}
-            className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-1/2 object-cover opacity-25 mix-blend-luminosity md:block"
-          />
-        )}
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0A2547] via-[#0A2547]/85 to-transparent" />
-        <div className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-[#2E8B57]/20 blur-3xl" />
-
-        <div className="relative z-10 flex flex-col items-start justify-between gap-5 lg:flex-row lg:items-center">
-          <div className="flex items-center gap-4 sm:gap-5">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white/40 bg-white shadow-lg sm:h-20 sm:w-20">
-              {activeLogoSrc ? (
-                <img
-                  src={activeLogoSrc}
-                  alt={activeChurch?.name ?? "Life for All Nations Ministry"}
-                  className="h-full w-full object-cover"
-                  onError={() =>
-                    setFailedLogoSrcs((prev) =>
-                      prev.includes(activeLogoSrc)
-                        ? prev
-                        : [...prev, activeLogoSrc]
-                    )
-                  }
-                />
-              ) : (
-                <Shield className="h-9 w-9 text-[#0D2B4E]" />
-              )}
+      {/* 3. Six KPI Cards in One Responsive Row (6 Columns on XL) */}
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        {/* Card 1: Total Branches */}
+        <Link
+          href="/branches"
+          className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-emerald-300 hover:shadow-sm"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-[#1F8A4C]">
+              <Building2 className="h-4.5 w-4.5" />
             </div>
-
             <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/30 bg-[#2E8B57]/25 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
+              <p className="text-[11px] font-semibold text-slate-600">
+                {isAllChurches ? "Total Branches" : "Branch Code"}
+              </p>
+              <p className="mt-0.5 text-xl font-bold tracking-tight text-[#0D2B4E]">
                 {isAllChurches
-                  ? `Central Administration · ${activeBranchesCount} Active Branches`
-                  : `${activeChurch.branch_code} · ${activeChurch.is_headquarters ? "Headquarters" : "Church Branch"}`}
-              </div>
-              <h2 className="mt-1.5 text-xl font-bold tracking-tight text-white sm:text-2xl">
-                {isAllChurches
-                  ? "Life for All Nations Ministry"
-                  : activeChurch.name}
-              </h2>
-              <p className="mt-0.5 text-xs italic text-sky-100/90 sm:text-sm">
-                {isAllChurches
-                  ? "Ministry-Wide Consolidated Dashboard · Together in Faith, Growing in Christ"
-                  : activeChurch.location
-                    ? `${activeChurch.branch_name ? `${activeChurch.branch_name} · ` : ""}${activeChurch.location}`
-                    : "Individual Branch Operational Overview"}
+                  ? branches.length.toLocaleString()
+                  : activeChurch.branch_code}
               </p>
             </div>
           </div>
+          <div className="mt-3 flex flex-col items-start gap-1">
+            <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#1F8A4C]">
+              ↑ {activeBranchesCount} active
+            </span>
+            <p className="text-[11px] text-slate-400">
+              {isAllChurches ? "Active churches" : "Selected branch"}
+            </p>
+          </div>
+        </Link>
 
-          {/* Right Reporting Period Pill */}
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-            <div className="rounded-xl bg-[#2E8B57]/95 px-4 py-3 text-white shadow-md backdrop-blur-xs sm:min-w-[235px]">
-              <div className="flex items-center gap-2 border-b border-white/20 pb-1.5 text-xs font-semibold text-emerald-100">
-                <CalendarDays className="h-3.5 w-3.5 shrink-0 text-white" />
-                <span>{format(today, "EEEE, MMM d, yyyy")}</span>
-              </div>
-              <div className="pt-1.5">
-                <p className="text-[10px] font-medium uppercase tracking-wider text-emerald-100/90">
-                  Reporting Period
-                </p>
-                <p className="text-sm font-bold text-white">{reportingRange}</p>
-              </div>
+        {/* Card 2: Total Members */}
+        <Link
+          href="/membership"
+          className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-violet-300 hover:shadow-sm"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
+              <Users className="h-4.5 w-4.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-slate-600">
+                Total Members
+              </p>
+              <p className="mt-0.5 text-xl font-bold tracking-tight text-[#0D2B4E]">
+                {data.totalMembers.toLocaleString()}
+              </p>
             </div>
           </div>
-        </div>
-      </section>
+          <div className="mt-3 flex flex-col items-start gap-1">
+            <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#1F8A4C]">
+              ↑ {activeRate}% active
+            </span>
+            <p className="text-[11px] text-slate-400">
+              {isAllChurches ? "Across all branches" : "In this branch"}
+            </p>
+          </div>
+        </Link>
 
-      {/* 6 Primary KPI Cards */}
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {kpiCards.map((item) => {
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.title}
-              href={item.href}
-              className="group relative flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_2px_10px_rgba(13,43,78,0.04)] transition-all hover:-translate-y-0.5 hover:border-slate-300/90 hover:shadow-md"
+        {/* Card 3: Weekly Attendance */}
+        <Link
+          href="/attendance"
+          className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-sky-300 hover:shadow-sm"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-[#1D548B]">
+              <Users className="h-4.5 w-4.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-slate-600">
+                Weekly Attendance
+              </p>
+              <p className="mt-0.5 text-xl font-bold tracking-tight text-[#0D2B4E]">
+                {data.latestAttendance.toLocaleString()}
+              </p>
+            </div>
+          </div>
+          <div className="mt-3 flex flex-col items-start gap-1">
+            <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#1F8A4C]">
+              ↑ +{firstTimerShare}% guests
+            </span>
+            <p className="text-[11px] text-slate-400">
+              {isAllChurches
+                ? "This week (all branches)"
+                : `${data.totalFirstTimers} first-timers`}
+            </p>
+          </div>
+        </Link>
+
+        {/* Card 4: Total Income (Dual Currency LRD + USD) */}
+        <Link
+          href="/finance"
+          className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-emerald-300 hover:shadow-sm"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-[#1F8A4C]">
+              <Coins className="h-4.5 w-4.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-slate-600">
+                Total Income
+              </p>
+              <p className="mt-0.5 truncate text-sm font-bold leading-snug text-[#0D2B4E]">
+                {formatDualCurrency(finLrd.grossIncome, "LRD")}
+              </p>
+              <p className="truncate text-sm font-bold leading-snug text-[#0D2B4E]">
+                {formatDualCurrency(finUsd.grossIncome, "USD")}
+              </p>
+            </div>
+          </div>
+          <div className="mt-2.5 flex flex-col items-start gap-1">
+            <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#1F8A4C]">
+              Approved inflows
+            </span>
+            <p className="text-[11px] text-slate-400">
+              Offerings, tithes &amp; donations
+            </p>
+          </div>
+        </Link>
+
+        {/* Card 5: Total Expenditure (Dual Currency LRD + USD) */}
+        <Link
+          href="/expenses"
+          className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-rose-300 hover:shadow-sm"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600">
+              <TrendingUp className="h-4.5 w-4.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-slate-600">
+                Total Expenditure
+              </p>
+              <p className="mt-0.5 truncate text-sm font-bold leading-snug text-[#0D2B4E]">
+                {formatDualCurrency(finLrd.expenditure, "LRD")}
+              </p>
+              <p className="truncate text-sm font-bold leading-snug text-[#0D2B4E]">
+                {formatDualCurrency(finUsd.expenditure, "USD")}
+              </p>
+            </div>
+          </div>
+          <div className="mt-2.5 flex flex-col items-start gap-1">
+            <span className="inline-flex items-center rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-600">
+              Recorded outflows
+            </span>
+            <p className="text-[11px] text-slate-400">
+              {isAllChurches ? "All churches" : "Branch expenses"}
+            </p>
+          </div>
+        </Link>
+
+        {/* Card 6: Available Balance (Soft Mint Highlight + Dual Currency) */}
+        <Link
+          href="/finance"
+          className={`flex flex-col justify-between rounded-xl border p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:shadow-sm ${
+            finUsd.balance >= 0 && finLrd.balance >= 0
+              ? "border-emerald-200/80 bg-[#EAF7F0]"
+              : "border-rose-200 bg-rose-50/80"
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            <div
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                finUsd.balance >= 0 && finLrd.balance >= 0
+                  ? "bg-emerald-100 text-[#1F8A4C]"
+                  : "bg-rose-100 text-rose-600"
+              }`}
             >
-              <div className="flex items-start justify-between gap-3">
-                <div
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${item.iconBg}`}
-                >
-                  <Icon className="h-5 w-5" />
-                </div>
-                <ArrowUpRight className="h-4 w-4 text-slate-300 transition-colors group-hover:text-[#2E8B57]" />
-              </div>
-
-              <div className="mt-4">
-                <p className="text-xs font-medium text-slate-500">
-                  {item.title}
-                </p>
-                <p
-                  className={`mt-1 text-2xl font-bold tracking-tight ${
-                    item.isExpense ? "text-rose-600" : "text-[#0D2B4E]"
-                  }`}
-                >
-                  {item.value}
-                </p>
-                <p
-                  className={`mt-1.5 flex items-center gap-1 text-xs font-semibold ${item.metaTone}`}
-                >
-                  {item.isExpense ? (
-                    <TrendingDown className="h-3.5 w-3.5 shrink-0" />
-                  ) : (
-                    <TrendingUp className="h-3.5 w-3.5 shrink-0" />
-                  )}
-                  <span className="truncate">{item.meta}</span>
-                </p>
-              </div>
-            </Link>
-          );
-        })}
+              <Scale className="h-4.5 w-4.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-slate-700">
+                Available Balance
+              </p>
+              <p className="mt-0.5 truncate text-sm font-bold leading-snug text-[#0D2B4E]">
+                {formatDualCurrency(finLrd.balance, "LRD")}
+              </p>
+              <p className="truncate text-sm font-bold leading-snug text-[#0D2B4E]">
+                {formatDualCurrency(finUsd.balance, "USD")}
+              </p>
+            </div>
+          </div>
+          <div className="mt-2.5">
+            <p className="text-[11px] font-medium text-[#186043]">
+              {isAllChurches ? "Ministry-wide balance" : "Branch net balance"}
+            </p>
+          </div>
+        </Link>
       </section>
 
-      {/* Analytics Row: Weekly Attendance Trend + Recharts Financial Summary */}
-      <section className="grid gap-5 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-7">
-          <AttendanceChart data={data.attendanceTrend} />
-        </div>
-
-        <Card className="flex flex-col justify-between rounded-2xl border-slate-200/80 bg-white shadow-[0_2px_10px_rgba(13,43,78,0.04)] lg:col-span-5">
-          <CardHeader className="flex flex-row items-start justify-between gap-3 pb-2">
-            <div>
-              <CardTitle className="text-base font-bold text-[#0D2B4E]">
-                Financial Summary
-              </CardTitle>
-              <CardDescription className="text-xs text-slate-500">
-                {isAllChurches
-                  ? "Consolidated approved income & net balance"
-                  : `${activeChurch.branch_name || activeChurch.name} income & net balance`}
-              </CardDescription>
+      {/* 4. Middle Analytics Row: Attendance Trend | Income by Category | Reports Status */}
+      <section className="grid gap-4 lg:grid-cols-12">
+        {/* Attendance Trend (5 cols) */}
+        <div className="flex min-w-0 flex-col rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
+              <h2 className="truncate text-sm font-bold text-[#0D2B4E]">
+                Attendance Trend ({scopeBadgeLabel})
+              </h2>
             </div>
 
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold">
+            <div className="relative">
+              <select
+                aria-label="Attendance trend timeframe"
+                value={trendWindow}
+                onChange={(e) => setTrendWindow(e.target.value as TrendWindow)}
+                className="h-7 cursor-pointer appearance-none rounded-md border border-slate-200 bg-slate-50 pl-2.5 pr-6 text-[11px] font-semibold text-slate-700 outline-none hover:border-[#1F8A4C]"
+              >
+                <option value="6w">Last 6 Weeks</option>
+                <option value="12w">Last 12 Weeks</option>
+                <option value="all">All Recorded</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400" />
+            </div>
+          </div>
+
+          {visibleTrend.length > 0 ? (
+            <div className="h-[205px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart
+                  data={visibleTrend}
+                  margin={{ top: 8, right: 12, left: -16, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient
+                      id="lfanmAttendanceFill"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop
+                        offset="5%"
+                        stopColor="#22A06B"
+                        stopOpacity={0.28}
+                      />
+                      <stop
+                        offset="95%"
+                        stopColor="#22A06B"
+                        stopOpacity={0.03}
+                      />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    vertical={false}
+                    stroke="#E2E8F0"
+                  />
+                  <XAxis
+                    dataKey="label"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 10, fill: "#64748B" }}
+                    dy={6}
+                  />
+                  <YAxis
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 10, fill: "#64748B" }}
+                    tickFormatter={(v) => Number(v).toLocaleString()}
+                  />
+                  <Tooltip
+                    formatter={(value) => [
+                      Number(value ?? 0).toLocaleString(),
+                      "Attendance",
+                    ]}
+                    contentStyle={{
+                      borderRadius: "10px",
+                      border: "1px solid #E2E8F0",
+                      fontSize: "12px",
+                      boxShadow: "0 4px 12px rgba(13,43,78,0.08)",
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="attendance"
+                    stroke="#1F8A4C"
+                    strokeWidth={2.5}
+                    fill="url(#lfanmAttendanceFill)"
+                    dot={{
+                      r: 4,
+                      fill: "#1F8A4C",
+                      stroke: "#FFFFFF",
+                      strokeWidth: 1.5,
+                    }}
+                    activeDot={{ r: 5.5, fill: "#1F8A4C" }}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div className="min-w-0 flex-1">
+              <AttendanceChart data={data.attendanceTrend} />
+            </div>
+          )}
+        </div>
+
+        {/* Income by Category Donut (4 cols) */}
+        <div className="flex min-w-0 flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-4">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <PieChartIcon className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
+              <h2 className="truncate text-sm font-bold text-[#0D2B4E]">
+                Income by Category ({scopeBadgeLabel})
+              </h2>
+            </div>
+
+            <div className="inline-flex shrink-0 rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[10px] font-semibold">
               {(["USD", "LRD"] as const).map((code) => (
                 <button
                   key={code}
                   type="button"
-                  onClick={() => setCurrency(code)}
-                  className={`rounded-md px-2.5 py-1 transition-colors ${
-                    currency === code
-                      ? "bg-[#0D2B4E] text-white shadow-2xs"
+                  onClick={() => setDonutCurrency(code)}
+                  className={`rounded-xs px-2 py-0.5 transition-colors ${
+                    donutCurrency === code
+                      ? "bg-[#0D2B4E] text-white"
                       : "text-slate-600 hover:text-[#0D2B4E]"
                   }`}
                 >
@@ -601,401 +1012,393 @@ export function AdminDashboard({
                 </button>
               ))}
             </div>
-          </CardHeader>
+          </div>
 
-          <CardContent className="flex flex-1 flex-col justify-between gap-5 pt-2">
-            <div className="flex flex-col items-center gap-5 sm:flex-row">
-              <div className="relative h-44 w-44 shrink-0">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={financeChartData}
-                      dataKey="value"
-                      nameKey="name"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={52}
-                      outerRadius={74}
-                      paddingAngle={hasIncome ? 3 : 0}
-                      stroke="none"
-                    >
-                      {financeChartData.map((entry) => (
-                        <Cell key={entry.name} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    {hasIncome && (
-                      <Tooltip
-                        formatter={(value) =>
-                          formatCurrency(Number(value ?? 0), currency)
-                        }
-                        contentStyle={{
-                          borderRadius: "10px",
-                          border: "1px solid #E2E8F0",
-                          fontSize: "12px",
-                          boxShadow: "0 4px 12px rgba(13,43,78,0.08)",
-                        }}
-                      />
-                    )}
-                  </PieChart>
-                </ResponsiveContainer>
-                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
-                  <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                    Net Income
+          <div className="flex flex-1 flex-col items-center justify-between gap-3 py-1 sm:flex-row">
+            <div className="relative h-[175px] w-[175px] shrink-0">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={donutChartData}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={48}
+                    outerRadius={74}
+                    paddingAngle={hasDonutIncome ? 2 : 0}
+                    stroke="#FFFFFF"
+                    strokeWidth={2}
+                  >
+                    {donutChartData.map((entry) => (
+                      <Cell key={entry.name} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  {hasDonutIncome && (
+                    <Tooltip
+                      formatter={(value) =>
+                        formatCompactCurrency(
+                          Number(value ?? 0),
+                          donutCurrency
+                        )
+                      }
+                      contentStyle={{
+                        borderRadius: "10px",
+                        border: "1px solid #E2E8F0",
+                        fontSize: "12px",
+                      }}
+                    />
+                  )}
+                </PieChart>
+              </ResponsiveContainer>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-2 text-center">
+                <span className="text-[10px] font-medium text-slate-500">
+                  Total Income
+                </span>
+                <span className="mt-0.5 text-xs font-bold text-[#0D2B4E]">
+                  {formatDualCurrency(
+                    activeDonutFin.grossIncome,
+                    donutCurrency
+                  )}
+                </span>
+              </div>
+            </div>
+
+            <div className="w-full flex-1 space-y-2.5 text-xs">
+              {donutCategories.map((cat) => (
+                <div
+                  key={cat.name}
+                  className="flex items-center justify-between gap-2"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: cat.color }}
+                    />
+                    <span className="truncate font-medium text-slate-700">
+                      {cat.name}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2 text-right">
+                    <span className="font-bold text-[#0D2B4E]">
+                      {formatCompactCurrency(cat.value, donutCurrency)}
+                    </span>
+                    <span className="w-10 text-right text-[11px] text-slate-500">
+                      {getDonutPercent(cat.value)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Reports Status (3 cols) */}
+        <div className="flex min-w-0 flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-3">
+          <div>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <FileText className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
+                <h2 className="truncate text-sm font-bold text-[#0D2B4E]">
+                  Reports Status{" "}
+                  <span className="font-normal text-slate-500">
+                    ({activePeriodMeta.shortLabel})
                   </span>
-                  <span className="mt-0.5 text-sm font-bold text-[#0D2B4E]">
-                    {formatCurrency(fin.totalIncome, currency)}
+                </h2>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Link
+                href="/weekly-reports"
+                className="flex items-center justify-between rounded-lg bg-[#EAF7F0] px-3 py-2.5 transition-colors hover:bg-emerald-100/80"
+              >
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
+                  <span className="text-xs font-semibold text-slate-800">
+                    Approved
                   </span>
                 </div>
-              </div>
+                <span className="text-sm font-bold text-[#0D2B4E]">
+                  {approvedReports}
+                </span>
+              </Link>
 
-              <div className="w-full flex-1 space-y-2.5 text-xs">
-                {[
-                  {
-                    label: "Offerings",
-                    amount: fin.offerings,
-                    color: DONUT_COLORS.offerings,
-                  },
-                  {
-                    label: "Tithes",
-                    amount: fin.tithes,
-                    color: DONUT_COLORS.tithes,
-                  },
-                  {
-                    label: "Donations",
-                    amount: fin.donations,
-                    color: DONUT_COLORS.donations,
-                  },
-                ].map((row) => (
-                  <div
-                    key={row.label}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-slate-50/80 px-3 py-2"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: row.color }}
-                      />
-                      <span className="font-medium text-slate-700">
-                        {row.label}
-                      </span>
-                    </div>
-                    <div className="text-right">
-                      <span className="font-bold text-[#0D2B4E]">
-                        {formatCurrency(row.amount, currency)}
-                      </span>
-                      <span className="ml-1.5 text-[11px] text-slate-400">
-                        ({getShare(row.amount)})
-                      </span>
-                    </div>
-                  </div>
-                ))}
+              <Link
+                href="/weekly-reports"
+                className="flex items-center justify-between rounded-lg bg-amber-50/90 px-3 py-2.5 transition-colors hover:bg-amber-100/80"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Clock className="h-4 w-4 shrink-0 text-amber-500" />
+                  <span className="text-xs font-semibold text-slate-800">
+                    Pending Review
+                  </span>
+                </div>
+                <span className="text-sm font-bold text-[#0D2B4E]">
+                  {pendingReports}
+                </span>
+              </Link>
 
-                <Link
-                  href="/expenses"
-                  className="flex items-center justify-between gap-2 rounded-lg bg-rose-50/70 px-3 py-2 text-xs transition-colors hover:bg-rose-50"
-                >
-                  <span className="font-semibold text-rose-700">
-                    Total Expenses
+              <Link
+                href="/weekly-reports"
+                className="flex items-center justify-between rounded-lg bg-rose-50/90 px-3 py-2.5 transition-colors hover:bg-rose-100/80"
+              >
+                <div className="flex items-center gap-2.5">
+                  <XCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                  <span className="text-xs font-semibold text-slate-800">
+                    Rejected
                   </span>
-                  <span className="font-bold text-rose-600">
-                    -{formatCurrency(fin.expenditure, currency)}
-                  </span>
-                </Link>
-              </div>
+                </div>
+                <span className="text-sm font-bold text-[#0D2B4E]">
+                  {rejectedReports}
+                </span>
+              </Link>
             </div>
+          </div>
 
-            <div
-              className={`flex items-center justify-between rounded-xl border px-4 py-3 ${
-                fin.balance >= 0
-                  ? "border-emerald-200/70 bg-[#E9F7EF]"
-                  : "border-rose-200 bg-rose-50"
-              }`}
+          <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
+            <span className="text-xs font-bold text-[#0D2B4E]">
+              Total Reports
+            </span>
+            <Link
+              href="/weekly-reports"
+              className="text-sm font-bold text-[#0D2B4E] hover:text-[#1F8A4C]"
             >
-              <span
-                className={`text-xs font-semibold ${
-                  fin.balance >= 0 ? "text-[#186043]" : "text-rose-700"
-                }`}
-              >
-                Available Balance ({currency})
-              </span>
-              <span
-                className={`text-base font-bold ${
-                  fin.balance >= 0 ? "text-[#186043]" : "text-rose-700"
-                }`}
-              >
-                {formatCurrency(fin.balance, currency)}
-              </span>
-            </div>
-          </CardContent>
-        </Card>
+              {totalReports}
+            </Link>
+          </div>
+        </div>
       </section>
 
-      {/* Branch Network Quick-Switch Directory (Shown in All Churches View) */}
-      {isAllChurches && branches.length > 0 && (
-        <Card className="rounded-2xl border-slate-200/80 bg-white shadow-[0_2px_10px_rgba(13,43,78,0.04)]">
-          <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-slate-100 pb-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0D2B4E] text-white">
-                <Building2 className="h-4 w-4" />
-              </div>
-              <div>
-                <CardTitle className="text-base font-bold text-[#0D2B4E]">
-                  Registered Church Branches
-                </CardTitle>
-                <CardDescription className="text-xs text-slate-500">
-                  Select any branch to inspect its dedicated attendance,
-                  finances, and reports
-                </CardDescription>
-              </div>
+      {/* 5. Bottom Operations Row: Branch Performance | Recent Activities | Upcoming Events */}
+      <section className="grid gap-4 lg:grid-cols-12">
+        {/* Branch Performance Table (5 cols) */}
+        <div className="flex min-w-0 flex-col rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Building2 className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
+              <h2 className="text-sm font-bold text-[#0D2B4E]">
+                Branch Performance
+              </h2>
             </div>
             <Link
               href="/branches"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#2E8B57] hover:underline"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#1F8A4C] hover:underline"
             >
-              <span>All Branches</span>
+              <span>View All Branches</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
-          </CardHeader>
+          </div>
 
-          <CardContent className="pt-4">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {branches.map((branch) => (
-                <button
-                  key={branch.id}
-                  type="button"
-                  disabled={isSwitching}
-                  onClick={() => handleSelectBranch(branch.id)}
-                  className="group flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 text-left transition-all hover:border-[#2E8B57] hover:bg-emerald-50/30 disabled:opacity-60"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-bold text-[#0D2B4E]">
-                        {branch.branch_name || branch.name}
-                      </span>
-                      {branch.is_headquarters && (
-                        <Badge className="bg-[#0D2B4E] px-1.5 py-0 text-[10px] text-white">
-                          HQ
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                      <span className="font-mono font-semibold text-[#123B6D]">
-                        {branch.branch_code}
-                      </span>
-                      {branch.location && (
-                        <>
-                          <span>·</span>
-                          <MapPin className="h-3 w-3 shrink-0 text-[#2E8B57]" />
-                          <span className="truncate">{branch.location}</span>
-                        </>
-                      )}
-                    </p>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Badge
-                      variant="outline"
-                      className={
-                        branch.status === "active"
-                          ? "border-emerald-200 bg-emerald-50 text-[10px] text-[#186043]"
-                          : "border-slate-200 bg-slate-100 text-[10px] text-slate-500"
-                      }
+          {branchPerformanceRows.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 py-8 text-center">
+              <Building2 className="h-6 w-6 text-slate-300" />
+              <p className="mt-2 text-xs font-semibold text-slate-600">
+                No church branches registered yet
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[440px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-100 text-[11px] font-semibold text-slate-500">
+                    <th className="py-2 pr-2">#</th>
+                    <th className="py-2 pr-2">Church Branch</th>
+                    <th className="py-2 px-2 text-right">Members</th>
+                    <th className="py-2 px-2 text-right">Attendance</th>
+                    <th className="py-2 px-2 text-right">Income (USD)</th>
+                    <th className="py-2 px-2 text-center">Reports</th>
+                    <th className="py-2 pl-2 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {branchPerformanceRows.slice(0, 6).map((branch, idx) => (
+                    <tr
+                      key={branch.id}
+                      onClick={() => handleSelectBranch(branch.id)}
+                      className="cursor-pointer transition-colors hover:bg-slate-50/90"
                     >
-                      {branch.status}
-                    </Badge>
-                    <ArrowRight className="h-4 w-4 text-slate-300 transition-colors group-hover:text-[#2E8B57]" />
-                  </div>
-                </button>
-              ))}
+                      <td className="py-2.5 pr-2 font-medium text-slate-500">
+                        {idx + 1}
+                      </td>
+                      <td className="py-2.5 pr-2">
+                        <div className="flex items-center gap-2">
+                          <Building2 className="h-3.5 w-3.5 shrink-0 text-[#1F8A4C]" />
+                          <span className="truncate font-semibold text-[#0D2B4E]">
+                            {branch.name}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-medium text-slate-700">
+                        {branch.members !== null
+                          ? branch.members.toLocaleString()
+                          : "—"}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-medium text-slate-700">
+                        {branch.attendance !== null
+                          ? branch.attendance.toLocaleString()
+                          : "—"}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-semibold text-[#0D2B4E]">
+                        {branch.incomeUsd !== null
+                          ? formatShortUsd(branch.incomeUsd)
+                          : "—"}
+                      </td>
+                      <td className="py-2.5 px-2 text-center font-medium text-slate-700">
+                        {branch.reports !== null ? branch.reports : "—"}
+                      </td>
+                      <td className="py-2.5 pl-2 text-right">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            branch.status === "active"
+                              ? "bg-emerald-50 text-[#1F8A4C]"
+                              : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          {branch.status === "active" ? "Active" : "Inactive"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </CardContent>
-        </Card>
-      )}
+          )}
+        </div>
 
-      {/* Operations Row: Pending Report Approvals + Upcoming Events */}
-      <section className="grid gap-5 lg:grid-cols-12">
-        <Card className="flex flex-col justify-between rounded-2xl border-slate-200/80 bg-white shadow-[0_2px_10px_rgba(13,43,78,0.04)] lg:col-span-4">
-          <CardHeader className="flex flex-row items-center justify-between pb-3">
-            <div>
-              <CardTitle className="text-base font-bold text-[#0D2B4E]">
-                Pending Report Approvals
-              </CardTitle>
-              <CardDescription className="text-xs text-slate-500">
-                {isAllChurches
-                  ? "Weekly reports awaiting review across branches"
-                  : "Weekly reports awaiting review in this branch"}
-              </CardDescription>
+        {/* Recent Activities Feed (4 cols) */}
+        <div className="flex min-w-0 flex-col rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Activity className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
+              <h2 className="truncate text-sm font-bold text-[#0D2B4E]">
+                Recent Activities ({isAllChurches ? "Ministry-Wide" : scopeBadgeLabel})
+              </h2>
             </div>
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-              <Clock className="h-4 w-4" />
-            </div>
-          </CardHeader>
-
-          <CardContent className="flex flex-1 flex-col justify-between gap-4">
-            <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-slate-100 bg-slate-50/80 px-4 py-6 text-center">
-              <div
-                className={`mb-2.5 flex h-12 w-12 items-center justify-center rounded-2xl ${
-                  data.reportCounts.pendingApproval > 0
-                    ? "bg-amber-100 text-amber-700"
-                    : "bg-emerald-100 text-[#2E8B57]"
-                }`}
-              >
-                {data.reportCounts.pendingApproval > 0 ? (
-                  <FileText className="h-6 w-6" />
-                ) : (
-                  <CheckCircle2 className="h-6 w-6" />
-                )}
-              </div>
-              <p className="text-4xl font-bold tracking-tight text-[#0D2B4E]">
-                {data.reportCounts.pendingApproval}
-              </p>
-              <p className="mt-1 text-xs font-medium text-slate-500">
-                {data.reportCounts.pendingApproval === 0
-                  ? "All submitted reports are reviewed"
-                  : data.reportCounts.pendingApproval === 1
-                    ? "Report awaiting sign-off"
-                    : "Reports awaiting sign-off"}
-              </p>
-            </div>
-
             <Link
-              href="/weekly-reports"
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#2E8B57] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#247246]"
+              href="/audit-logs"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#1F8A4C] hover:underline"
             >
-              <span>Review Weekly Reports</span>
-              <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+              <span>View Logs</span>
+              <ArrowRight className="h-3.5 w-3.5" />
             </Link>
-          </CardContent>
-        </Card>
+          </div>
 
-        <Card className="flex flex-col rounded-2xl border-slate-200/80 bg-white shadow-[0_2px_10px_rgba(13,43,78,0.04)] lg:col-span-8">
-          <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-slate-100 pb-4">
-            <div>
-              <CardTitle className="text-base font-bold text-[#0D2B4E]">
+          {data.recentAudits.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 py-8 text-center">
+              <Activity className="h-6 w-6 text-slate-300" />
+              <p className="mt-2 text-xs font-semibold text-slate-500">
+                No recent system activity logged yet
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {data.recentAudits.slice(0, 5).map((log) => {
+                const style = getActivityIconStyle(
+                  log.action,
+                  log.record_type
+                );
+                const Icon = style.icon;
+                const relativeTime = formatDistanceToNow(
+                  parseISO(log.created_at),
+                  { addSuffix: true }
+                );
+
+                return (
+                  <div
+                    key={log.id}
+                    className="flex items-start gap-3 py-2.5 first:pt-1 last:pb-0"
+                  >
+                    <div
+                      className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border ${style.classes}`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-semibold text-[#0D2B4E]">
+                        {formatActivityTitle(
+                          log.action,
+                          log.record_type,
+                          log.user_name
+                        )}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-400">
+                        {relativeTime}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Upcoming Events (3 cols) */}
+        <div className="flex min-w-0 flex-col rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-3">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <CalendarDays className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
+              <h2 className="truncate text-sm font-bold text-[#0D2B4E]">
                 Upcoming Events
-              </CardTitle>
-              <CardDescription className="text-xs text-slate-500">
-                Scheduled services, revivals, and church activities
-              </CardDescription>
+              </h2>
             </div>
             <Link
               href="/events"
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-[#0D2B4E] transition-colors hover:border-[#2E8B57] hover:text-[#2E8B57]"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#1F8A4C] hover:underline"
             >
               <span>View All</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
-          </CardHeader>
-
-          <CardContent className="flex-1 pt-4">
-            {data.upcomingEvents.length === 0 ? (
-              <div className="flex h-full min-h-[160px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center">
-                <CalendarDays className="h-7 w-7 text-slate-300" />
-                <p className="mt-2 text-sm font-semibold text-slate-600">
-                  No upcoming events scheduled
-                </p>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  Add services or ministry activities in the Events module.
-                </p>
-              </div>
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {data.upcomingEvents.slice(0, 6).map((ev) => {
-                  const parsed = parseISO(ev.event_date);
-                  return (
-                    <div
-                      key={ev.id}
-                      className="flex items-center gap-3.5 rounded-xl border border-slate-100 bg-slate-50/60 p-3.5 transition-colors hover:border-emerald-200 hover:bg-emerald-50/30"
-                    >
-                      <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl bg-[#0D2B4E] text-white shadow-2xs">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
-                          {format(parsed, "MMM")}
-                        </span>
-                        <span className="text-base font-bold leading-none">
-                          {format(parsed, "d")}
-                        </span>
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-[#0D2B4E]">
-                          {ev.title}
-                        </p>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          {format(parsed, "EEEE, MMM d, yyyy")}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </section>
-
-      {/* Recent System Activity (Audit Logs) */}
-      <Card className="rounded-2xl border-slate-200/80 bg-white shadow-[0_2px_10px_rgba(13,43,78,0.04)]">
-        <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-[#0D2B4E]">
-              <History className="h-4 w-4" />
-            </div>
-            <div>
-              <CardTitle className="text-base font-bold text-[#0D2B4E]">
-                Recent System Activity
-              </CardTitle>
-              <CardDescription className="text-xs text-slate-500">
-                Latest recorded audit trail across church modules
-              </CardDescription>
-            </div>
           </div>
 
-          <Link
-            href="/audit-logs"
-            className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#2E8B57] hover:underline"
-          >
-            <span>Full Audit Log</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </CardHeader>
-
-        <CardContent className="pt-2">
-          {data.recentAudits.length === 0 ? (
-            <p className="py-8 text-center text-sm text-slate-500">
-              No system activity logged yet.
-            </p>
+          {data.upcomingEvents.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 py-8 text-center">
+              <CalendarDays className="h-6 w-6 text-slate-300" />
+              <p className="mt-2 text-xs font-semibold text-slate-500">
+                No upcoming events scheduled
+              </p>
+            </div>
           ) : (
-            <div className="divide-y divide-slate-100">
-              {data.recentAudits.map((log) => (
-                <div
-                  key={log.id}
-                  className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <Badge
-                      variant="outline"
-                      className={`font-mono text-[11px] font-semibold ${getActionBadgeStyle(
-                        log.action
-                      )}`}
-                    >
-                      {log.action}
-                    </Badge>
-                    <span className="text-sm font-semibold text-[#0D2B4E]">
-                      {log.user_name}
-                    </span>
-                    <span className="text-xs text-slate-400">·</span>
-                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                      {formatModuleLabel(log.record_type)}
-                    </span>
-                  </div>
-                  <span className="text-xs font-medium text-slate-400">
-                    {format(parseISO(log.created_at), "MMM d, yyyy · h:mm a")}
-                  </span>
-                </div>
-              ))}
+            <div className="space-y-3">
+              {data.upcomingEvents.slice(0, 4).map((ev) => {
+                const parsed = parseISO(ev.event_date);
+                const evRecord = ev as unknown as Record<string, unknown>;
+                const eventTime =
+                  pickString(evRecord, ["event_time", "start_time", "time"]) ??
+                  format(parsed, "EEE");
+                const eventScope =
+                  pickString(evRecord, ["branch_name", "location"]) ??
+                  (isAllChurches ? "All Branches" : scopeBadgeLabel);
+
+                return (
+                  <Link
+                    key={ev.id}
+                    href="/events"
+                    className="flex items-center gap-3 rounded-lg p-1.5 transition-colors hover:bg-slate-50"
+                  >
+                    <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-lg border border-rose-100 bg-rose-50/70">
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-rose-600">
+                        {format(parsed, "MMM")}
+                      </span>
+                      <span className="text-sm font-extrabold leading-tight text-[#0D2B4E]">
+                        {format(parsed, "d")}
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-bold text-[#0D2B4E]">
+                        {ev.title}
+                      </p>
+                      <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                        {eventScope} &middot; {eventTime}
+                      </p>
+                    </div>
+                  </Link>
+                );
+              })}
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </section>
     </div>
   );
 }
