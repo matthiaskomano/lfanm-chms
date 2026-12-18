@@ -86,10 +86,16 @@ export function Header({
       }
       return "Ministry-Wide Overview and Branch Management";
     }
+    if (role === "pastor") {
+      return "Oversee your church and approve reports";
+    }
+    if (role === "secretary") {
+      return "Manage your church records and submit weekly reports";
+    }
     return activeBranchName
       ? `${activeBranchName} · Welcome back, ${fullName}`
       : `Welcome back, ${fullName}`;
-  }, [isCentralAdmin, isScopedToBranch, activeBranchName, fullName]);
+  }, [isCentralAdmin, isScopedToBranch, activeBranchName, role, fullName]);
 
   const trimmedQuery = searchQuery.trim();
 
