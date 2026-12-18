@@ -8,8 +8,8 @@ export interface FinancialSummary {
   tithes_usd: number;
   donations_lrd: number;
   donations_usd: number;
-  other_programs_lrd: number;
-  other_programs_usd: number;
+  other_programs_lrd?: number;
+  other_programs_usd?: number;
   expenditure_lrd: number;
   expenditure_usd: number;
   total_income_lrd: number;
