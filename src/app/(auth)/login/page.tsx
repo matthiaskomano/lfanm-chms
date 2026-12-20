@@ -174,7 +174,7 @@ function LoginFormContent() {
               <MapPin className="h-3.5 w-3.5 text-emerald-300" />
               Gbatu&apos;s Quarter, Ganta, Nimba County, Liberia
             </span>
-            <span className="font-medium text-white/80">LFANM ChMS</span>
+            <span className="font-medium text-white/80">LIFAN ChMS</span>
           </div>
         </div>
       </aside>

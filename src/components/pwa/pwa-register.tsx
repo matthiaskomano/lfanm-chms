@@ -45,7 +45,7 @@ export function PwaRegister() {
   return (
     <div className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-900 px-4 py-3 text-white shadow-lg">
       <div className="text-xs">
-        <p className="font-semibold">Install LFANM ChMS</p>
+        <p className="font-semibold">Install LIFAN ChMS</p>
         <p className="text-slate-300">Quick access from your home screen</p>
       </div>
       <Button

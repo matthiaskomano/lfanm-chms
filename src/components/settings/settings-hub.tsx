@@ -255,7 +255,7 @@ export function SettingsHub({ church, settings, approvers }: SettingsHubProps) {
                     required
                     value={reportPrefix}
                     onChange={(e) => setReportPrefix(e.target.value)}
-                    placeholder="LFANM-WR"
+                    placeholder="LIFAN-WR"
                   />
                 </div>
                 <div className="space-y-1.5">

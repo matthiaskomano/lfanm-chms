@@ -287,7 +287,7 @@ export function OriginalReportPdf({ report }: { report: WeeklyReportFull }) {
             {report.church_logo_url ? (
               <Image src={report.church_logo_url} style={styles.logoImage} />
             ) : (
-              <Text style={styles.logoFallbackText}>LFANM</Text>
+              <Text style={styles.logoFallbackText}>LIFAN</Text>
             )}
           </View>
           <View style={styles.headerCenter}>

@@ -22,6 +22,7 @@ export default function ResetPasswordPage() {
   const [checkingSession, setCheckingSession] = useState(true);
   const [hasSession, setHasSession] = useState(false);
   const [isInvite, setIsInvite] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -35,35 +36,88 @@ export default function ResetPasswordPage() {
     let active = true;
 
     const hash = typeof window !== "undefined" ? window.location.hash : "";
-    if (hash.includes("type=invite")) {
+    const search = typeof window !== "undefined" ? window.location.search : "";
+    const hashParams = new URLSearchParams(hash.replace(/^#/, ""));
+    const searchParams = new URLSearchParams(search);
+
+    if (
+      hashParams.get("type") === "invite" ||
+      searchParams.get("type") === "invite"
+    ) {
       setIsInvite(true);
     }
 
     async function initSession() {
-      // Handle PKCE ?code= if present
-      const params = new URLSearchParams(window.location.search);
-      const code = params.get("code");
-      if (code) {
-        await supabase.auth.exchangeCodeForSession(code);
-      }
+      try {
+        // 1. Surface any error returned directly by Supabase in the URL
+        const urlError =
+          hashParams.get("error_description") ||
+          searchParams.get("error_description") ||
+          hashParams.get("error") ||
+          searchParams.get("error");
 
-      // Handle implicit hash tokens (#access_token=...&refresh_token=...)
-      if (hash.includes("access_token=")) {
-        const hashParams = new URLSearchParams(hash.replace(/^#/, ""));
+        if (urlError) {
+          if (active) setLinkError(urlError.replace(/\+/g, " "));
+          return;
+        }
+
+        // 2. Handle PKCE ?code= if present
+        const code = searchParams.get("code");
+        if (code) {
+          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          if (error && active) setLinkError(error.message);
+        }
+
+        // 3. Handle ?token_hash=...&type=... if present
+        const tokenHash = searchParams.get("token_hash");
+        const tokenType = searchParams.get("type") as
+          | "invite"
+          | "recovery"
+          | "signup"
+          | "magiclink"
+          | "email"
+          | null;
+        if (tokenHash && tokenType) {
+          const { error } = await supabase.auth.verifyOtp({
+            token_hash: tokenHash,
+            type: tokenType,
+          });
+          if (error && active) setLinkError(error.message);
+        }
+
+        // 4. Handle implicit hash tokens (#access_token=...&refresh_token=...)
         const access_token = hashParams.get("access_token");
         const refresh_token = hashParams.get("refresh_token");
         if (access_token && refresh_token) {
-          await supabase.auth.setSession({ access_token, refresh_token });
+          const { error } = await supabase.auth.setSession({
+            access_token,
+            refresh_token,
+          });
+          if (error && active) setLinkError(error.message);
         }
+
+        // Clean sensitive tokens/codes from the address bar
+        if (code || tokenHash || access_token) {
+          window.history.replaceState(null, "", window.location.pathname);
+        }
+
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!active) return;
+        setHasSession(Boolean(session));
+      } catch (err) {
+        if (active) {
+          setLinkError(
+            err instanceof Error
+              ? err.message
+              : "Could not verify your invitation link."
+          );
+        }
+      } finally {
+        if (active) setCheckingSession(false);
       }
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!active) return;
-      setHasSession(Boolean(session));
-      setCheckingSession(false);
     }
 
     initSession();
@@ -181,8 +235,9 @@ export default function ResetPasswordPage() {
                   Link Expired or Invalid
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  This invitation or password reset link is no longer valid.
-                  Please ask your Central Administrator to send a fresh link.
+                  {linkError
+                    ? linkError
+                    : "This invitation or password reset link is no longer valid. Please ask your Central Administrator to send a fresh link."}
                 </p>
               </div>
               <Link

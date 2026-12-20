@@ -112,7 +112,7 @@ export function MemberFormDialog({ mode, member }: MemberFormDialogProps) {
           </DialogTitle>
           <DialogDescription>
             {mode === "create"
-              ? "A unique LFANM member ID will be generated automatically."
+              ? "A unique LIFAN member ID will be generated automatically."
               : "Update member contact details, personal information, or status."}
           </DialogDescription>
         </DialogHeader>

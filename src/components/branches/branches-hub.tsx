@@ -571,7 +571,7 @@ export function BranchesHub({ branches, allStaff }: BranchesHubProps) {
                   name="name"
                   required
                   defaultValue={editingBranch?.name ?? ""}
-                  placeholder="e.g., LFANM Paynesville Branch"
+                  placeholder="e.g., LIFAN Paynesville Branch"
                 />
               </div>
               <div className="space-y-1.5">
@@ -581,7 +581,7 @@ export function BranchesHub({ branches, allStaff }: BranchesHubProps) {
                   name="branch_code"
                   required
                   defaultValue={editingBranch?.branch_code ?? ""}
-                  placeholder="e.g., LFANM-PYN"
+                  placeholder="e.g., LIFAN-PYN"
                 />
               </div>
               <div className="space-y-1.5">

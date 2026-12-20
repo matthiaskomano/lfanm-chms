@@ -29,9 +29,9 @@ import { cn } from "@/lib/utils";
 import type { UserRole } from "@/types/auth";
 
 const schema = z.object({
-  full_name: z.string().min(2, "Full name is required"),
-  email: z.string().email("Enter a valid email address"),
-  phone: z.string().optional(),
+  full_name: z.string().trim().min(2, "Full name is required"),
+  email: z.string().trim().email("Enter a valid email address"),
+  phone: z.string().trim().optional(),
   role: z.enum(["administrator", "pastor", "secretary"]),
 });
 
@@ -40,6 +40,7 @@ type InviteFormValues = z.infer<typeof schema>;
 export function InviteUserDialog() {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
 
   const {
     register,
@@ -57,21 +58,40 @@ export function InviteUserDialog() {
 
   const onSubmit = async (values: InviteFormValues) => {
     setLoading(true);
-    const res = await inviteUserAction(values);
-    setLoading(false);
+    setServerError(null);
 
-    if (res.error) {
-      toast.error(res.error);
-      return;
+    try {
+      const res = await inviteUserAction(values);
+
+      if (res?.error) {
+        setServerError(res.error);
+        toast.error(res.error);
+        return;
+      }
+
+      toast.success(res?.success ?? `Invitation sent to ${values.email}.`);
+      reset();
+      setOpen(false);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Unexpected error while sending invitation.";
+      setServerError(message);
+      toast.error(message);
+    } finally {
+      setLoading(false);
     }
-
-    toast.success(res.success);
-    reset();
-    setOpen(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) setServerError(null);
+      }}
+    >
       <DialogTrigger
         className={cn(
           buttonVariants(),
@@ -91,6 +111,12 @@ export function InviteUserDialog() {
         </DialogHeader>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 pt-2">
+          {serverError && (
+            <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {serverError}
+            </div>
+          )}
+
           <div className="space-y-1.5">
             <Label htmlFor="full_name">Full Name</Label>
             <Input

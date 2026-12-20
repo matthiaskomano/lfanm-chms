@@ -226,7 +226,7 @@ export default async function AllBranchReportsPage({
           </h1>
           <p className="mt-0.5 text-xs text-sky-100/85 sm:text-sm">
             Monitor weekly service submissions, approvals, and pending reviews
-            across every LFANM branch.
+            across every LIFAN branch.
           </p>
         </div>
 

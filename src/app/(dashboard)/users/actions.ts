@@ -10,16 +10,24 @@ import { logAudit } from "@/lib/audit";
 import type { UserRole } from "@/types/auth";
 
 const inviteSchema = z.object({
-  full_name: z.string().min(2, "Full name is required."),
-  email: z.string().email("Enter a valid email address."),
-  phone: z.string().optional(),
+  full_name: z.string().trim().min(2, "Full name is required."),
+  email: z.string().trim().toLowerCase().email("Enter a valid email address."),
+  phone: z.string().trim().optional(),
   role: z.enum(["administrator", "pastor", "secretary"]),
-  church_id: z.string().uuid().optional().nullable(),
+  church_id: z.preprocess(
+    (val) => (val === "" ? null : val),
+    z.string().uuid().optional().nullable()
+  ),
 });
 
 function getAppUrl(): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (configured) return configured.replace(/\/+$/, "");
+  if (configured) {
+    const withProtocol = /^https?:\/\//i.test(configured)
+      ? configured
+      : `https://${configured}`;
+    return withProtocol.replace(/\/+$/, "");
+  }
 
   const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
   if (vercelProd) return `https://${vercelProd.replace(/\/+$/, "")}`;
@@ -37,64 +45,87 @@ export async function inviteUserAction(input: {
   role: UserRole;
   church_id?: string | null;
 }) {
-  const adminProfile = await requireRole(["administrator"]);
-  const ctx = await getActiveChurchContext();
-  const parsed = inviteSchema.safeParse(input);
+  try {
+    const adminProfile = await requireRole(["administrator"]);
+    const ctx = await getActiveChurchContext();
+    const parsed = inviteSchema.safeParse(input);
 
-  if (!parsed.success) {
-    return { error: parsed.error.issues[0].message };
-  }
+    if (!parsed.success) {
+      return { error: parsed.error.issues[0].message };
+    }
 
-  const targetChurchId =
-    parsed.data.church_id ?? ctx.selectedChurchId ?? adminProfile.church_id;
+    if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      console.error("[inviteUserAction] Missing SUPABASE_SERVICE_ROLE_KEY");
+      return {
+        error:
+          "Server misconfiguration: SUPABASE_SERVICE_ROLE_KEY is missing in environment variables.",
+      };
+    }
 
-  const adminClient = createAdminClient();
-  const appUrl = getAppUrl();
+    const targetChurchId =
+      parsed.data.church_id ?? ctx.selectedChurchId ?? adminProfile.church_id;
 
-  // 1. Send Supabase Auth invitation email directly to /reset-password
-  //    so the client-side page can read #access_token and let the user create their password
-  const { data: inviteData, error: inviteError } =
-    await adminClient.auth.admin.inviteUserByEmail(parsed.data.email, {
-      redirectTo: `${appUrl}/reset-password`,
-      data: {
+    const adminClient = createAdminClient();
+    const appUrl = getAppUrl();
+
+    // 1. Send Supabase Auth invitation email directly to /reset-password
+    //    so the client-side page can read #access_token and let the user create their password
+    const { data: inviteData, error: inviteError } =
+      await adminClient.auth.admin.inviteUserByEmail(parsed.data.email, {
+        redirectTo: `${appUrl}/reset-password`,
+        data: {
+          full_name: parsed.data.full_name,
+          role: parsed.data.role,
+        },
+      });
+
+    if (inviteError || !inviteData.user) {
+      console.error("[inviteUserAction] Supabase invite error:", inviteError);
+      return { error: inviteError?.message ?? "Failed to invite user." };
+    }
+
+    // 2. Create or update matching profile row in public.profiles
+    const { error: profileError } = await adminClient.from("profiles").upsert(
+      {
+        id: inviteData.user.id,
+        church_id: targetChurchId,
+        email: parsed.data.email,
         full_name: parsed.data.full_name,
+        phone: parsed.data.phone || null,
         role: parsed.data.role,
+        is_active: true,
       },
+      { onConflict: "id" }
+    );
+
+    if (profileError) {
+      console.error("[inviteUserAction] Profile upsert error:", profileError);
+      return {
+        error: `Auth user created, but profile failed: ${profileError.message}`,
+      };
+    }
+
+    await logAudit({
+      churchId: targetChurchId,
+      userId: adminProfile.id,
+      action: "USER_INVITED",
+      recordType: "profiles",
+      recordId: inviteData.user.id,
+      details: { email: parsed.data.email, role: parsed.data.role },
     });
 
-  if (inviteError || !inviteData.user) {
-    return { error: inviteError?.message ?? "Failed to invite user." };
-  }
-
-  // 2. Create matching profile row in public.profiles
-  const { error: profileError } = await adminClient.from("profiles").insert({
-    id: inviteData.user.id,
-    church_id: targetChurchId,
-    email: parsed.data.email,
-    full_name: parsed.data.full_name,
-    phone: parsed.data.phone || null,
-    role: parsed.data.role,
-    is_active: true,
-  });
-
-  if (profileError) {
+    revalidatePath("/users");
+    revalidatePath("/branches");
+    return { success: `Invitation sent to ${parsed.data.email}.` };
+  } catch (err) {
+    console.error("[inviteUserAction] Unexpected error:", err);
     return {
-      error: `Auth user created, but profile failed: ${profileError.message}`,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Unexpected error while sending invitation.",
     };
   }
-
-  await logAudit({
-    churchId: targetChurchId,
-    userId: adminProfile.id,
-    action: "USER_INVITED",
-    recordType: "profiles",
-    recordId: inviteData.user.id,
-    details: { email: parsed.data.email, role: parsed.data.role },
-  });
-
-  revalidatePath("/users");
-  revalidatePath("/branches");
-  return { success: `Invitation sent to ${parsed.data.email}.` };
 }
 
 export async function updateUserRoleAction(

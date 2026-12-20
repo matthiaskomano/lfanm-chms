@@ -24,7 +24,7 @@ const RECOVERY_STEPS = [
   {
     icon: Mail,
     title: "1. Enter Staff Email",
-    desc: "Provide the email registered to your LFANM account",
+    desc: "Provide the email registered to your LIFAN account",
   },
   {
     icon: Clock,
@@ -110,7 +110,7 @@ export default function ForgotPasswordPage() {
         <div className="relative z-10 my-auto py-8">
           <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-[#2E8B57]/25 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 backdrop-blur-xs">
             <KeyRound className="h-3.5 w-3.5 text-emerald-300" />
-            Account Recovery · LFANM ChMS
+            Account Recovery · LIFAN ChMS
           </div>
 
           <h1 className="mt-5 max-w-xl text-3xl font-bold leading-tight tracking-tight text-white xl:text-4xl">
@@ -156,7 +156,7 @@ export default function ForgotPasswordPage() {
               <MapPin className="h-3.5 w-3.5 text-emerald-300" />
               Gbatu&apos;s Quarter, Ganta, Nimba County, Liberia
             </span>
-            <span className="font-medium text-white/80">LFANM ChMS</span>
+            <span className="font-medium text-white/80">LIFAN ChMS</span>
           </div>
         </div>
       </aside>

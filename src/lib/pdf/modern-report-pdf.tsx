@@ -310,7 +310,7 @@ export function ModernReportPdf({ report }: { report: WeeklyReportFull }) {
               {report.church_logo_url ? (
                 <Image src={report.church_logo_url} style={styles.logoImg} />
               ) : (
-                <Text style={styles.logoText}>LFANM</Text>
+                <Text style={styles.logoText}>LIFAN</Text>
               )}
             </View>
             <View style={{ flex: 1 }}>

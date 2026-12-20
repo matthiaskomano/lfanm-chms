@@ -3,7 +3,7 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Life for All Nations Ministry — ChMS",
-    short_name: "LFANM ChMS",
+    short_name: "LIFAN ChMS",
     description:
       "Church Management System for Life for All Nations Ministry – Word of Life Victory Center, Ganta, Liberia.",
     start_url: "/dashboard",

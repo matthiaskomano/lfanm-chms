@@ -53,7 +53,7 @@ export default async function SettingsPage() {
   };
 
   const settings = {
-    report_prefix: settingsRes.data?.report_prefix ?? "LFANM-WR",
+    report_prefix: settingsRes.data?.report_prefix ?? "LIFAN-WR",
     reporting_period_label:
       settingsRes.data?.reporting_period_label ?? "Weekly (Sunday to Saturday)",
     default_template:
