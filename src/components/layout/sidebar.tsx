@@ -23,6 +23,8 @@ interface NavGroupDefinition {
   routes: string[];
 }
 
+const SECRETARY_HIDDEN_ROUTES = new Set(["/finance", "/tithes", "/expenses"]);
+
 const NAV_GROUPS: NavGroupDefinition[] = [
   {
     id: "overview",
@@ -73,9 +75,15 @@ export function Sidebar({
   branchLogoUrl,
 }: SidebarProps) {
   const pathname = usePathname();
-  const navItems = getNavForRole(role);
   const roleLabel = ROLE_LABELS[role];
   const isAdminRole = roleLabel.toLowerCase().includes("admin");
+  const isSecretaryRole =
+    String(role).toLowerCase().includes("secretary") ||
+    roleLabel.toLowerCase().includes("secretary");
+
+  const navItems = getNavForRole(role).filter(
+    (item) => !(isSecretaryRole && SECRETARY_HIDDEN_ROUTES.has(item.href))
+  );
 
   const [failedSrcs, setFailedSrcs] = useState<string[]>([]);
   const primaryLogo = branchLogoUrl?.trim() || "/logo.png";
