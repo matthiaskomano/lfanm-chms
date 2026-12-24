@@ -3,7 +3,7 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "LIFAN REPORTING APP",
-    short_name: "LIFAN REPORTING APP",
+    short_name: "LIFAN Report",
     description:
       "Reporting & Church Management System for Life for All Nations Ministry – Word of Life Victory Center, Ganta, Liberia.",
     start_url: "/dashboard",
