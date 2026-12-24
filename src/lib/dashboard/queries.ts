@@ -4,6 +4,7 @@ import {
   endOfWeek,
   endOfYear,
   format,
+  isAfter,
   isValid,
   parseISO,
   startOfDay,
@@ -18,7 +19,13 @@ export type DashboardPeriod =
   | "this_month"
   | "this_week"
   | "last_30_days"
-  | "this_year";
+  | "this_year"
+  | "custom";
+
+export interface CustomDateRangeInput {
+  from?: string;
+  to?: string;
+}
 
 export interface PeriodDateRange {
   period: DashboardPeriod;
@@ -37,6 +44,7 @@ export function parseDashboardPeriod(
     case "last_30_days":
     case "this_year":
     case "this_month":
+    case "custom":
       return value;
     default:
       return "this_month";
@@ -45,12 +53,39 @@ export function parseDashboardPeriod(
 
 export function getPeriodDateRange(
   period: DashboardPeriod,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  customRange?: CustomDateRangeInput
 ): PeriodDateRange {
+  const parsedFrom = customRange?.from ? parseISO(customRange.from) : null;
+  const parsedTo = customRange?.to ? parseISO(customRange.to) : null;
+  const hasValidFrom = Boolean(parsedFrom && isValid(parsedFrom));
+  const hasValidTo = Boolean(parsedTo && isValid(parsedTo));
+
+  if (hasValidFrom || hasValidTo) {
+    let start = hasValidFrom ? parsedFrom! : parsedTo!;
+    let end = hasValidTo ? parsedTo! : parsedFrom!;
+
+    if (isAfter(start, end)) {
+      const temp = start;
+      start = end;
+      end = temp;
+    }
+
+    return {
+      period: "custom",
+      startDate: format(start, "yyyy-MM-dd"),
+      endDate: format(end, "yyyy-MM-dd"),
+      startIso: startOfDay(start).toISOString(),
+      endIso: endOfDay(end).toISOString(),
+    };
+  }
+
   let start: Date;
   let end: Date;
+  const resolvedPeriod: DashboardPeriod =
+    period === "custom" ? "this_month" : period;
 
-  switch (period) {
+  switch (resolvedPeriod) {
     case "this_week":
       start = startOfWeek(referenceDate, { weekStartsOn: 0 });
       end = endOfWeek(referenceDate, { weekStartsOn: 0 });
@@ -71,7 +106,7 @@ export function getPeriodDateRange(
   }
 
   return {
-    period,
+    period: resolvedPeriod,
     startDate: format(start, "yyyy-MM-dd"),
     endDate: format(end, "yyyy-MM-dd"),
     startIso: startOfDay(start).toISOString(),
@@ -199,6 +234,10 @@ export interface DashboardAttendanceItem {
 
 export interface DashboardData {
   period: DashboardPeriod;
+  dateRange: {
+    startDate: string;
+    endDate: string;
+  };
   newMembersInPeriod: number;
   financeFilteredByPeriod: boolean;
   totalMembers: number;
@@ -368,15 +407,19 @@ async function fetchBranchComparisonWithFallback(
 export async function getDashboardData(
   churchId: string | null,
   includeAudits: boolean,
-  period: DashboardPeriod = "this_month"
+  period: DashboardPeriod = "this_month",
+  customRange?: CustomDateRangeInput
 ): Promise<DashboardData> {
   const supabase = await createClient();
   const now = new Date();
   const nowIso = now.toISOString();
-  const { startDate, endDate, startIso, endIso } = getPeriodDateRange(
-    period,
-    now
-  );
+  const {
+    period: resolvedPeriod,
+    startDate,
+    endDate,
+    startIso,
+    endIso,
+  } = getPeriodDateRange(period, now, customRange);
 
   // Cumulative member headcount + period growth
   let totalMembersQuery = supabase
@@ -763,7 +806,11 @@ export async function getDashboardData(
   }));
 
   return {
-    period,
+    period: resolvedPeriod,
+    dateRange: {
+      startDate,
+      endDate,
+    },
     newMembersInPeriod: newMembersPeriodRes.count ?? 0,
     financeFilteredByPeriod: financeRes.filteredByPeriod,
     totalMembers: totalMembersRes.count ?? 0,

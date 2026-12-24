@@ -14,7 +14,17 @@ interface DashboardPageProps {
   searchParams?: Promise<{
     branch?: string | string[];
     period?: string | string[];
+    from?: string | string[];
+    to?: string | string[];
   }>;
+}
+
+function parseIsoDateParam(
+  raw: string | string[] | undefined
+): string | undefined {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (!value) return undefined;
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
 }
 
 export default async function DashboardPage({
@@ -31,6 +41,8 @@ export default async function DashboardPage({
     : rawBranchParam;
 
   const activePeriod = parseDashboardPeriod(resolvedParams?.period);
+  const customFrom = parseIsoDateParam(resolvedParams?.from);
+  const customTo = parseIsoDateParam(resolvedParams?.to);
 
   // Strict server-side branch resolution:
   // - Central Admin can scope via ?branch=<uuid> (validated against registered branches) or ?branch=all
@@ -73,7 +85,8 @@ export default async function DashboardPage({
   const data = await getDashboardData(
     effectiveChurchId,
     isCentralAdmin,
-    activePeriod
+    activePeriod,
+    { from: customFrom, to: customTo }
   );
 
   return (
@@ -85,6 +98,8 @@ export default async function DashboardPage({
           activeChurch={effectiveActiveChurch}
           branches={branches}
           selectedPeriod={activePeriod}
+          customFrom={customFrom}
+          customTo={customTo}
         />
       ) : profile.role === "pastor" ? (
         <PastorDashboard data={data} activeChurch={effectiveActiveChurch} />

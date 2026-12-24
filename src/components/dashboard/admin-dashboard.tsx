@@ -8,6 +8,7 @@ import {
   endOfWeek,
   format,
   formatDistanceToNow,
+  isValid,
   parseISO,
   startOfMonth,
   startOfWeek,
@@ -72,6 +73,8 @@ interface AdminDashboardProps {
   activeChurch?: AdminBranchOption | null;
   branches?: AdminBranchOption[];
   selectedPeriod?: DashboardPeriod;
+  customFrom?: string;
+  customTo?: string;
 }
 
 interface FinancialTotals {
@@ -117,6 +120,23 @@ function formatCompactCurrency(amount: number, currency: CurrencyCode) {
     maximumFractionDigits: 0,
   }).format(Math.round(amount));
   return currency === "USD" ? `$${formatted}` : `L$${formatted}`;
+}
+
+function formatCustomRangeLabel(fromStr?: string, toStr?: string): string {
+  const fromDate = fromStr ? parseISO(fromStr) : null;
+  const toDate = toStr ? parseISO(toStr) : null;
+  const validFrom = fromDate && isValid(fromDate);
+  const validTo = toDate && isValid(toDate);
+
+  if (validFrom && validTo) {
+    if (fromStr === toStr) {
+      return format(fromDate!, "MMM d, yyyy");
+    }
+    return `${format(fromDate!, "MMM d")} – ${format(toDate!, "MMM d, yyyy")}`;
+  }
+  if (validFrom) return format(fromDate!, "MMM d, yyyy");
+  if (validTo) return format(toDate!, "MMM d, yyyy");
+  return "Custom Range";
 }
 
 function pickNumber(
@@ -335,6 +355,8 @@ export function AdminDashboard({
   activeChurch = null,
   branches = [],
   selectedPeriod = "this_month",
+  customFrom,
+  customTo,
 }: AdminDashboardProps) {
   const router = useRouter();
   const [isSwitchingBranch, startBranchTransition] = useTransition();
@@ -347,8 +369,21 @@ export function AdminDashboard({
   const [donutCurrency, setDonutCurrency] = useState<CurrencyCode>("USD");
   const [trendWindow, setTrendWindow] = useState<TrendWindow>("6w");
 
+  const isCustomActive = Boolean(customFrom || customTo);
+  const effectiveSelectedPeriod: DashboardPeriod = isCustomActive
+    ? "custom"
+    : selectedPeriod;
+
   const activePeriod =
-    isSwitchingPeriod && pendingPeriod ? pendingPeriod : selectedPeriod;
+    isSwitchingPeriod && pendingPeriod
+      ? pendingPeriod
+      : effectiveSelectedPeriod;
+
+  const [showCustomPicker, setShowCustomPicker] = useState(isCustomActive);
+  const [fromInput, setFromInput] = useState(
+    customFrom ?? data.dateRange.startDate
+  );
+  const [toInput, setToInput] = useState(customTo ?? data.dateRange.endDate);
 
   const today = useMemo(() => new Date(), []);
 
@@ -389,8 +424,21 @@ export function AdminDashboard({
         label: `This Year (${format(today, "yyyy")})`,
         shortLabel: format(today, "yyyy"),
       },
+      {
+        value: "custom" as const,
+        label: isCustomActive
+          ? `Custom (${formatCustomRangeLabel(
+              data.dateRange.startDate,
+              data.dateRange.endDate
+            )})`
+          : "Custom Date Range...",
+        shortLabel: formatCustomRangeLabel(
+          data.dateRange.startDate,
+          data.dateRange.endDate
+        ),
+      },
     ];
-  }, [today]);
+  }, [today, isCustomActive, data.dateRange.startDate, data.dateRange.endDate]);
 
   const activePeriodMeta =
     periodOptions.find((item) => item.value === activePeriod) ??
@@ -416,17 +464,30 @@ export function AdminDashboard({
         return;
       }
       if (res?.success) {
-        const nextUrl =
-          selectedPeriod === "this_month"
-            ? "/dashboard"
-            : `/dashboard?period=${selectedPeriod}`;
-        router.push(nextUrl);
+        const params = new URLSearchParams();
+        if (isCustomActive) {
+          params.set("period", "custom");
+          if (customFrom) params.set("from", customFrom);
+          if (customTo) params.set("to", customTo);
+        } else if (selectedPeriod !== "this_month") {
+          params.set("period", selectedPeriod);
+        }
+        const qs = params.toString();
+        router.push(qs ? `/dashboard?${qs}` : "/dashboard");
         router.refresh();
       }
     });
   };
 
   const handleSelectPeriod = (nextPeriod: DashboardPeriod) => {
+    if (nextPeriod === "custom") {
+      setShowCustomPicker(true);
+      setFromInput(customFrom ?? data.dateRange.startDate);
+      setToInput(customTo ?? data.dateRange.endDate);
+      return;
+    }
+
+    setShowCustomPicker(false);
     setPendingPeriod(nextPeriod);
     startPeriodTransition(() => {
       const params = new URLSearchParams();
@@ -438,6 +499,29 @@ export function AdminDashboard({
       }
       const qs = params.toString();
       router.push(qs ? `/dashboard?${qs}` : "/dashboard");
+    });
+  };
+
+  const handleApplyCustomDates = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fromInput && !toInput) {
+      toast.error("Please select at least one date.");
+      return;
+    }
+
+    const start = fromInput || toInput;
+    const end = toInput || fromInput;
+
+    setPendingPeriod("custom");
+    startPeriodTransition(() => {
+      const params = new URLSearchParams();
+      if (selectedChurchId) {
+        params.set("branch", selectedChurchId);
+      }
+      params.set("period", "custom");
+      params.set("from", start);
+      params.set("to", end);
+      router.push(`/dashboard?${params.toString()}`);
     });
   };
 
@@ -648,79 +732,156 @@ export function AdminDashboard({
         </div>
       </section>
 
-      {/* 2. Filter & Action Strip: Viewing | Reporting Period | + Add Church Branch */}
-      <section className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-white px-4 py-2.5 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
-          {/* Viewing Branch Dropdown */}
-          <div className="flex items-center gap-2">
-            <span className="shrink-0 text-xs font-semibold text-slate-500">
-              Viewing:
-            </span>
-            <div className="relative flex-1 sm:flex-initial">
-              {isSwitchingBranch ? (
-                <Loader2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-[#1F8A4C]" />
-              ) : (
-                <Layers className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#0D2B4E]" />
-              )}
-              <select
-                aria-label="Viewing church scope"
-                disabled={isSwitchingBranch}
-                value={selectedChurchId ?? "all"}
-                onChange={(e) => handleSelectBranch(e.target.value)}
-                className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-8 text-xs font-semibold text-[#0D2B4E] outline-none transition-colors hover:border-[#1F8A4C] focus:border-[#1F8A4C] focus:bg-white disabled:opacity-60 sm:min-w-[215px]"
+      {/* 2. Filter & Action Strip: Viewing | Reporting Period + Calendar Picker | + Add Church Branch */}
+      <section className="space-y-2.5 rounded-xl border border-slate-200/80 bg-white px-4 py-2.5 shadow-[0_1px_4px_rgba(13,43,78,0.04)]">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+            {/* Viewing Branch Dropdown */}
+            <div className="flex items-center gap-2">
+              <span className="shrink-0 text-xs font-semibold text-slate-500">
+                Viewing:
+              </span>
+              <div className="relative flex-1 sm:flex-initial">
+                {isSwitchingBranch ? (
+                  <Loader2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-[#1F8A4C]" />
+                ) : (
+                  <Layers className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#0D2B4E]" />
+                )}
+                <select
+                  aria-label="Viewing church scope"
+                  disabled={isSwitchingBranch}
+                  value={selectedChurchId ?? "all"}
+                  onChange={(e) => handleSelectBranch(e.target.value)}
+                  className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-8 text-xs font-semibold text-[#0D2B4E] outline-none transition-colors hover:border-[#1F8A4C] focus:border-[#1F8A4C] focus:bg-white disabled:opacity-60 sm:min-w-[215px]"
+                >
+                  <option value="all">All Churches (Ministry-Wide)</option>
+                  {branches.map((branch) => (
+                    <option key={branch.id} value={branch.id}>
+                      {branch.branch_name || branch.name} ({branch.branch_code})
+                      {branch.status === "inactive" ? " · Inactive" : ""}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              </div>
+            </div>
+
+            <span className="hidden h-5 w-px bg-slate-200 sm:block" />
+
+            {/* Live Reporting Period Dropdown */}
+            <div className="flex items-center gap-2">
+              <span className="shrink-0 text-xs font-semibold text-slate-500">
+                Reporting Period:
+              </span>
+              <div className="relative flex-1 sm:flex-initial">
+                {isSwitchingPeriod ? (
+                  <Loader2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-[#1F8A4C]" />
+                ) : (
+                  <Calendar className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#0D2B4E]" />
+                )}
+                <select
+                  aria-label="Reporting period"
+                  disabled={isSwitchingPeriod}
+                  value={showCustomPicker ? "custom" : activePeriod}
+                  onChange={(e) =>
+                    handleSelectPeriod(e.target.value as DashboardPeriod)
+                  }
+                  className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-8 text-xs font-semibold text-[#0D2B4E] outline-none transition-colors hover:border-[#1F8A4C] focus:border-[#1F8A4C] focus:bg-white disabled:opacity-60 sm:min-w-[235px]"
+                >
+                  {periodOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowCustomPicker((prev) => !prev)}
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                  showCustomPicker || isCustomActive
+                    ? "border-[#1F8A4C] bg-emerald-50 text-[#1F8A4C]"
+                    : "border-slate-200 bg-slate-50/70 text-[#0D2B4E] hover:border-[#1F8A4C]"
+                }`}
+                title="Pick custom calendar dates"
               >
-                <option value="all">All Churches (Ministry-Wide)</option>
-                {branches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>
-                    {branch.branch_name || branch.name} ({branch.branch_code})
-                    {branch.status === "inactive" ? " · Inactive" : ""}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <CalendarDays className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Pick Date</span>
+              </button>
             </div>
           </div>
 
-          <span className="hidden h-5 w-px bg-slate-200 sm:block" />
-
-          {/* Live Reporting Period Dropdown */}
-          <div className="flex items-center gap-2">
-            <span className="shrink-0 text-xs font-semibold text-slate-500">
-              Reporting Period:
-            </span>
-            <div className="relative flex-1 sm:flex-initial">
-              {isSwitchingPeriod ? (
-                <Loader2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-[#1F8A4C]" />
-              ) : (
-                <Calendar className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#0D2B4E]" />
-              )}
-              <select
-                aria-label="Reporting period"
-                disabled={isSwitchingPeriod}
-                value={activePeriod}
-                onChange={(e) =>
-                  handleSelectPeriod(e.target.value as DashboardPeriod)
-                }
-                className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-8 text-xs font-semibold text-[#0D2B4E] outline-none transition-colors hover:border-[#1F8A4C] focus:border-[#1F8A4C] focus:bg-white disabled:opacity-60 sm:min-w-[235px]"
-              >
-                {periodOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            </div>
-          </div>
+          <Link
+            href="/branches"
+            className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#1F8A4C] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#18703D]"
+          >
+            <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+            <span>Add Church Branch</span>
+          </Link>
         </div>
 
-        <Link
-          href="/branches"
-          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#1F8A4C] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#18703D]"
-        >
-          <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-          <span>Add Church Branch</span>
-        </Link>
+        {/* Custom Calendar Date Range Bar */}
+        {showCustomPicker && (
+          <form
+            onSubmit={handleApplyCustomDates}
+            className="flex flex-wrap items-center gap-2.5 border-t border-slate-100 pt-2.5"
+          >
+            <span className="text-xs font-semibold text-slate-600">
+              Select Calendar Range:
+            </span>
+            <div className="flex items-center gap-1.5">
+              <label
+                htmlFor="dashboard-from-date"
+                className="text-[11px] font-medium text-slate-500"
+              >
+                From
+              </label>
+              <input
+                id="dashboard-from-date"
+                type="date"
+                value={fromInput}
+                onChange={(e) => setFromInput(e.target.value)}
+                className="h-8 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-[#0D2B4E] outline-none focus:border-[#1F8A4C] focus:bg-white"
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <label
+                htmlFor="dashboard-to-date"
+                className="text-[11px] font-medium text-slate-500"
+              >
+                To
+              </label>
+              <input
+                id="dashboard-to-date"
+                type="date"
+                value={toInput}
+                onChange={(e) => setToInput(e.target.value)}
+                className="h-8 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-[#0D2B4E] outline-none focus:border-[#1F8A4C] focus:bg-white"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isSwitchingPeriod}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#0D2B4E] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#153f70] disabled:opacity-60"
+            >
+              {isSwitchingPeriod && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              )}
+              <span>Apply Dates</span>
+            </button>
+            {isCustomActive && (
+              <button
+                type="button"
+                onClick={() => handleSelectPeriod("this_month")}
+                className="inline-flex h-8 items-center rounded-md border border-slate-200 px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                Reset
+              </button>
+            )}
+          </form>
+        )}
       </section>
 
       {/* 3. Six KPI Cards in One Responsive Row (6 Columns on XL) */}
@@ -728,17 +889,17 @@ export function AdminDashboard({
         {/* Card 1: Total Branches */}
         <Link
           href="/branches"
-          className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-emerald-300 hover:shadow-sm"
+          className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-emerald-300 hover:shadow-sm"
         >
           <div className="flex items-start gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-[#1F8A4C]">
               <Building2 className="h-4.5 w-4.5" />
             </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-slate-600">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[11px] font-semibold text-slate-600">
                 {isAllChurches ? "Total Branches" : "Branch Code"}
               </p>
-              <p className="mt-0.5 text-xl font-bold tracking-tight text-[#0D2B4E]">
+              <p className="mt-0.5 truncate text-xl font-bold tracking-tight text-[#0D2B4E]">
                 {isAllChurches
                   ? branches.length.toLocaleString()
                   : activeChurch.branch_code}
@@ -758,23 +919,23 @@ export function AdminDashboard({
         {/* Card 2: Total Members */}
         <Link
           href="/membership"
-          className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-violet-300 hover:shadow-sm"
+          className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-violet-300 hover:shadow-sm"
         >
           <div className="flex items-start gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
               <Users className="h-4.5 w-4.5" />
             </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-slate-600">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[11px] font-semibold text-slate-600">
                 Total Members
               </p>
-              <p className="mt-0.5 text-xl font-bold tracking-tight text-[#0D2B4E]">
+              <p className="mt-0.5 truncate text-xl font-bold tracking-tight text-[#0D2B4E]">
                 {data.totalMembers.toLocaleString()}
               </p>
             </div>
           </div>
           <div className="mt-3 flex flex-col items-start gap-1">
-            <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#1F8A4C]">
+            <span className="inline-flex max-w-full truncate items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#1F8A4C]">
               {data.newMembersInPeriod > 0
                 ? `↑ +${data.newMembersInPeriod} new (${activePeriodMeta.shortLabel})`
                 : `↑ ${activeRate}% active`}
@@ -788,17 +949,17 @@ export function AdminDashboard({
         {/* Card 3: Weekly Attendance */}
         <Link
           href="/attendance"
-          className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-sky-300 hover:shadow-sm"
+          className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-sky-300 hover:shadow-sm"
         >
           <div className="flex items-start gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-[#1D548B]">
               <Users className="h-4.5 w-4.5" />
             </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-slate-600">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[11px] font-semibold text-slate-600">
                 Weekly Attendance
               </p>
-              <p className="mt-0.5 text-xl font-bold tracking-tight text-[#0D2B4E]">
+              <p className="mt-0.5 truncate text-xl font-bold tracking-tight text-[#0D2B4E]">
                 {data.latestAttendance.toLocaleString()}
               </p>
             </div>
@@ -807,7 +968,7 @@ export function AdminDashboard({
             <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#1F8A4C]">
               ↑ +{firstTimerShare}% guests
             </span>
-            <p className="text-[11px] text-slate-400">
+            <p className="line-clamp-1 text-[11px] text-slate-400">
               {activePeriodMeta.shortLabel} (
               {isAllChurches
                 ? "all branches"
@@ -820,14 +981,14 @@ export function AdminDashboard({
         {/* Card 4: Total Income (Dual Currency LRD + USD) */}
         <Link
           href="/finance"
-          className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-emerald-300 hover:shadow-sm"
+          className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-emerald-300 hover:shadow-sm"
         >
           <div className="flex items-start gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-[#1F8A4C]">
               <Coins className="h-4.5 w-4.5" />
             </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-slate-600">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[11px] font-semibold text-slate-600">
                 Total Income
               </p>
               <p className="mt-0.5 truncate text-sm font-bold leading-snug text-[#0D2B4E]">
@@ -839,12 +1000,12 @@ export function AdminDashboard({
             </div>
           </div>
           <div className="mt-2.5 flex flex-col items-start gap-1">
-            <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#1F8A4C]">
+            <span className="inline-flex max-w-full truncate items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#1F8A4C]">
               {data.financeFilteredByPeriod
                 ? activePeriodMeta.shortLabel
                 : "Approved inflows"}
             </span>
-            <p className="text-[11px] text-slate-400">
+            <p className="truncate text-[11px] text-slate-400">
               Offerings, tithes &amp; donations
             </p>
           </div>
@@ -853,14 +1014,14 @@ export function AdminDashboard({
         {/* Card 5: Total Expenditure (Dual Currency LRD + USD) */}
         <Link
           href="/expenses"
-          className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-rose-300 hover:shadow-sm"
+          className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:border-rose-300 hover:shadow-sm"
         >
           <div className="flex items-start gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600">
               <TrendingUp className="h-4.5 w-4.5" />
             </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-slate-600">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[11px] font-semibold text-slate-600">
                 Total Expenditure
               </p>
               <p className="mt-0.5 truncate text-sm font-bold leading-snug text-[#0D2B4E]">
@@ -872,12 +1033,12 @@ export function AdminDashboard({
             </div>
           </div>
           <div className="mt-2.5 flex flex-col items-start gap-1">
-            <span className="inline-flex items-center rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-600">
+            <span className="inline-flex max-w-full truncate items-center rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-600">
               {data.financeFilteredByPeriod
                 ? activePeriodMeta.shortLabel
                 : "Recorded outflows"}
             </span>
-            <p className="text-[11px] text-slate-400">
+            <p className="truncate text-[11px] text-slate-400">
               {isAllChurches ? "All churches" : "Branch expenses"}
             </p>
           </div>
@@ -886,7 +1047,7 @@ export function AdminDashboard({
         {/* Card 6: Available Balance (Soft Mint Highlight + Dual Currency) */}
         <Link
           href="/finance"
-          className={`flex flex-col justify-between rounded-xl border p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:shadow-sm ${
+          className={`flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] transition-all hover:shadow-sm ${
             finUsd.balance >= 0 && finLrd.balance >= 0
               ? "border-emerald-200/80 bg-[#EAF7F0]"
               : "border-rose-200 bg-rose-50/80"
@@ -902,8 +1063,8 @@ export function AdminDashboard({
             >
               <Scale className="h-4.5 w-4.5" />
             </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-slate-700">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[11px] font-semibold text-slate-700">
                 Available Balance
               </p>
               <p className="mt-0.5 truncate text-sm font-bold leading-snug text-[#0D2B4E]">
@@ -915,7 +1076,7 @@ export function AdminDashboard({
             </div>
           </div>
           <div className="mt-2.5">
-            <p className="text-[11px] font-medium text-[#186043]">
+            <p className="truncate text-[11px] font-medium text-[#186043]">
               {isAllChurches ? "Ministry-wide balance" : "Branch net balance"}
             </p>
           </div>
@@ -925,16 +1086,19 @@ export function AdminDashboard({
       {/* 4. Middle Analytics Row: Attendance Trend | Income by Category | Reports Status */}
       <section className="grid gap-4 lg:grid-cols-12">
         {/* Attendance Trend (5 cols) */}
-        <div className="flex min-w-0 flex-col rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-5">
+        <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-5">
           <div className="mb-3 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <BarChart3 className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
-              <h2 className="truncate text-sm font-bold text-[#0D2B4E]">
+              <h2
+                className="truncate text-sm font-bold text-[#0D2B4E]"
+                title={`Attendance Trend (${scopeBadgeLabel})`}
+              >
                 Attendance Trend ({scopeBadgeLabel})
               </h2>
             </div>
 
-            <div className="relative">
+            <div className="relative shrink-0">
               <select
                 aria-label="Attendance trend timeframe"
                 value={trendWindow}
@@ -950,7 +1114,7 @@ export function AdminDashboard({
           </div>
 
           {visibleTrend.length > 0 ? (
-            <div className="h-[205px] w-full">
+            <div className="h-[205px] w-full min-w-0">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart
                   data={visibleTrend}
@@ -1031,11 +1195,14 @@ export function AdminDashboard({
         </div>
 
         {/* Income by Category Donut (4 cols) */}
-        <div className="flex min-w-0 flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-4">
+        <div className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-4">
           <div className="mb-2 flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <PieChartIcon className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
-              <h2 className="truncate text-sm font-bold text-[#0D2B4E]">
+              <h2
+                className="truncate text-sm font-bold text-[#0D2B4E]"
+                title={`Income by Category (${scopeBadgeLabel})`}
+              >
                 Income by Category ({scopeBadgeLabel})
               </h2>
             </div>
@@ -1058,8 +1225,8 @@ export function AdminDashboard({
             </div>
           </div>
 
-          <div className="flex flex-1 flex-col items-center justify-between gap-3 py-1 sm:flex-row">
-            <div className="relative h-[175px] w-[175px] shrink-0">
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 py-1 2xl:flex-row 2xl:justify-between">
+            <div className="relative h-[155px] w-[155px] shrink-0">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
@@ -1068,8 +1235,8 @@ export function AdminDashboard({
                     nameKey="name"
                     cx="50%"
                     cy="50%"
-                    innerRadius={48}
-                    outerRadius={74}
+                    innerRadius={44}
+                    outerRadius={68}
                     paddingAngle={hasDonutIncome ? 2 : 0}
                     stroke="#FFFFFF"
                     strokeWidth={2}
@@ -1099,7 +1266,7 @@ export function AdminDashboard({
                 <span className="text-[10px] font-medium text-slate-500">
                   Total Income
                 </span>
-                <span className="mt-0.5 text-xs font-bold text-[#0D2B4E]">
+                <span className="mt-0.5 max-w-[82px] truncate text-xs font-bold text-[#0D2B4E]">
                   {formatDualCurrency(
                     activeDonutFin.grossIncome,
                     donutCurrency
@@ -1108,11 +1275,11 @@ export function AdminDashboard({
               </div>
             </div>
 
-            <div className="w-full flex-1 space-y-2.5 text-xs">
+            <div className="w-full min-w-0 flex-1 space-y-2 text-xs">
               {donutCategories.map((cat) => (
                 <div
                   key={cat.name}
-                  className="flex items-center justify-between gap-2"
+                  className="flex min-w-0 items-center justify-between gap-2"
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <span
@@ -1123,7 +1290,7 @@ export function AdminDashboard({
                       {cat.name}
                     </span>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2 text-right">
+                  <div className="flex shrink-0 items-center gap-1.5 text-right">
                     <span className="font-bold text-[#0D2B4E]">
                       {formatCompactCurrency(cat.value, donutCurrency)}
                     </span>
@@ -1138,12 +1305,15 @@ export function AdminDashboard({
         </div>
 
         {/* Reports Status (3 cols) */}
-        <div className="flex min-w-0 flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-3">
+        <div className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-3">
           <div>
             <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
                 <FileText className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
-                <h2 className="truncate text-sm font-bold text-[#0D2B4E]">
+                <h2
+                  className="truncate text-sm font-bold text-[#0D2B4E]"
+                  title={`Reports Status (${activePeriodMeta.shortLabel})`}
+                >
                   Reports Status{" "}
                   <span className="font-normal text-slate-500">
                     ({activePeriodMeta.shortLabel})
@@ -1217,17 +1387,17 @@ export function AdminDashboard({
       {/* 5. Bottom Operations Row: Branch Performance | Recent Activities | Upcoming Events */}
       <section className="grid gap-4 lg:grid-cols-12">
         {/* Branch Performance Table (5 cols) */}
-        <div className="flex min-w-0 flex-col rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-5">
+        <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-5">
           <div className="mb-3 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <Building2 className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
-              <h2 className="text-sm font-bold text-[#0D2B4E]">
+              <h2 className="truncate text-sm font-bold text-[#0D2B4E]">
                 Branch Performance
               </h2>
             </div>
             <Link
               href="/branches"
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#1F8A4C] hover:underline"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#1F8A4C] hover:underline"
             >
               <span>View All Branches</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -1242,7 +1412,7 @@ export function AdminDashboard({
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="w-full overflow-x-auto">
               <table className="w-full min-w-[440px] border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-100 text-[11px] font-semibold text-slate-500">
@@ -1311,9 +1481,9 @@ export function AdminDashboard({
         </div>
 
         {/* Recent Activities Feed (4 cols) */}
-        <div className="flex min-w-0 flex-col rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-4">
+        <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-4">
           <div className="mb-3 flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <Activity className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
               <h2 className="truncate text-sm font-bold text-[#0D2B4E]">
                 Recent Activities (
@@ -1379,9 +1549,9 @@ export function AdminDashboard({
         </div>
 
         {/* Upcoming Events (3 cols) */}
-        <div className="flex min-w-0 flex-col rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-3">
+        <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_4px_rgba(13,43,78,0.04)] lg:col-span-3">
           <div className="mb-3 flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <CalendarDays className="h-4 w-4 shrink-0 text-[#1F8A4C]" />
               <h2 className="truncate text-sm font-bold text-[#0D2B4E]">
                 Upcoming Events
