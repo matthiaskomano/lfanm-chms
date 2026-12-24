@@ -68,8 +68,6 @@ export async function inviteUserAction(input: {
     const adminClient = createAdminClient();
     const appUrl = getAppUrl();
 
-    // 1. Send Supabase Auth invitation email directly to /reset-password
-    //    so the client-side page can read #access_token and let the user create their password
     const { data: inviteData, error: inviteError } =
       await adminClient.auth.admin.inviteUserByEmail(parsed.data.email, {
         redirectTo: `${appUrl}/reset-password`,
@@ -84,7 +82,6 @@ export async function inviteUserAction(input: {
       return { error: inviteError?.message ?? "Failed to invite user." };
     }
 
-    // 2. Create or update matching profile row in public.profiles
     const { error: profileError } = await adminClient.from("profiles").upsert(
       {
         id: inviteData.user.id,
@@ -197,6 +194,87 @@ export async function toggleUserStatusAction(
 
   revalidatePath("/users");
   return { success: isActive ? "Account activated." : "Account deactivated." };
+}
+
+export async function deleteUserAction(targetUserId: string) {
+  try {
+    const adminProfile = await requireRole(["administrator"]);
+
+    if (targetUserId === adminProfile.id) {
+      return { error: "You cannot delete your own Administrator account." };
+    }
+
+    if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      console.error("[deleteUserAction] Missing SUPABASE_SERVICE_ROLE_KEY");
+      return {
+        error:
+          "Server misconfiguration: SUPABASE_SERVICE_ROLE_KEY is missing in environment variables.",
+      };
+    }
+
+    const adminClient = createAdminClient();
+
+    // Fetch profile details first for audit logging
+    const { data: targetProfile } = await adminClient
+      .from("profiles")
+      .select("church_id, email, full_name, role")
+      .eq("id", targetUserId)
+      .maybeSingle();
+
+    // 1. Delete from public.profiles first (catches any foreign-key references cleanly)
+    const { error: profileDeleteError } = await adminClient
+      .from("profiles")
+      .delete()
+      .eq("id", targetUserId);
+
+    if (profileDeleteError) {
+      console.error(
+        "[deleteUserAction] Profile delete error:",
+        profileDeleteError
+      );
+      return {
+        error: `Cannot delete user profile: ${profileDeleteError.message}`,
+      };
+    }
+
+    // 2. Permanently delete from Supabase Auth
+    const { error: authDeleteError } =
+      await adminClient.auth.admin.deleteUser(targetUserId);
+
+    if (authDeleteError) {
+      console.error("[deleteUserAction] Auth delete error:", authDeleteError);
+      return {
+        error: `Profile removed, but Auth deletion failed: ${authDeleteError.message}`,
+      };
+    }
+
+    await logAudit({
+      churchId: targetProfile?.church_id ?? adminProfile.church_id,
+      userId: adminProfile.id,
+      action: "USER_DELETED",
+      recordType: "profiles",
+      recordId: targetUserId,
+      details: {
+        email: targetProfile?.email ?? null,
+        full_name: targetProfile?.full_name ?? null,
+        role: targetProfile?.role ?? null,
+      },
+    });
+
+    revalidatePath("/users");
+    revalidatePath("/branches");
+    return {
+      success: `${targetProfile?.full_name ?? "User"} has been permanently deleted.`,
+    };
+  } catch (err) {
+    console.error("[deleteUserAction] Unexpected error:", err);
+    return {
+      error:
+        err instanceof Error
+          ? err.message
+          : "Unexpected error while deleting user.",
+    };
+  }
 }
 
 export async function sendUserPasswordResetAction(email: string) {
