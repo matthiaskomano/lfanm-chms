@@ -15,7 +15,14 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Download, FileSpreadsheet, FileText, Filter } from "lucide-react";
+import {
+  Building2,
+  ChevronDown,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Filter,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -40,14 +47,59 @@ import { formatLRD, formatUSD, REPORT_STATUS_STYLES } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { AnalyticsBundle } from "@/lib/analytics/queries";
 
-export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
+export interface AnalyticsBranchOption {
+  id: string;
+  name: string;
+  branch_name: string | null;
+  branch_code: string;
+}
+
+interface AnalyticsHubProps {
+  data: AnalyticsBundle;
+  branches?: AnalyticsBranchOption[];
+  selectedBranchId?: string;
+  isCentralAdmin?: boolean;
+}
+
+export function AnalyticsHub({
+  data,
+  branches = [],
+  selectedBranchId = "all",
+  isCentralAdmin = false,
+}: AnalyticsHubProps) {
   const router = useRouter();
   const [startDate, setStartDate] = useState(data.startDate);
   const [endDate, setEndDate] = useState(data.endDate);
+  const [branchId, setBranchId] = useState(selectedBranchId);
+
+  const buildAnalyticsUrl = (start: string, end: string, branch: string) => {
+    const params = new URLSearchParams();
+    params.set("start", start);
+    params.set("end", end);
+    if (isCentralAdmin && branch) {
+      params.set("branch", branch);
+    }
+    return `/analytics?${params.toString()}`;
+  };
+
+  const buildPdfUrl = () => {
+    const params = new URLSearchParams();
+    params.set("start", startDate);
+    params.set("end", endDate);
+    if (isCentralAdmin && branchId) {
+      params.set("branch", branchId);
+    }
+    return `/api/analytics/pdf?${params.toString()}`;
+  };
 
   const applyFilter = (e: React.FormEvent) => {
     e.preventDefault();
-    router.push(`/analytics?start=${startDate}&end=${endDate}`);
+    router.push(buildAnalyticsUrl(startDate, endDate, branchId));
+  };
+
+  const handleBranchChange = (nextBranch: string) => {
+    setBranchId(nextBranch);
+    router.push(buildAnalyticsUrl(startDate, endDate, nextBranch));
   };
 
   const applyPreset = (preset: "month" | "quarter" | "year") => {
@@ -68,7 +120,7 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
 
     setStartDate(start);
     setEndDate(end);
-    router.push(`/analytics?start=${start}&end=${end}`);
+    router.push(buildAnalyticsUrl(start, end, branchId));
   };
 
   const handleExportExcel = () => {
@@ -149,19 +201,44 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
 
     XLSX.writeFile(
       wb,
-      `lfanm-analytics-${data.startDate}-to-${data.endDate}.xlsx`
+      `lifan-analytics-${data.startDate}-to-${data.endDate}.xlsx`
     );
     toast.success("Excel workbook (.xlsx) downloaded.");
   };
 
   return (
     <div className="space-y-6">
-      {/* Date Filter & Export Bar */}
+      {/* Branch, Date Filter & Export Bar */}
       <form
         onSubmit={applyFilter}
-        className="flex flex-col gap-4 rounded-lg border border-slate-200 bg-white p-4 lg:flex-row lg:items-end lg:justify-between"
+        className="flex flex-col gap-4 rounded-lg border border-slate-200 bg-white p-4 xl:flex-row xl:items-end xl:justify-between"
       >
         <div className="flex flex-wrap items-end gap-3">
+          {isCentralAdmin && branches.length > 0 && (
+            <div className="space-y-1">
+              <Label htmlFor="analytics_branch" className="text-xs">
+                Church Branch
+              </Label>
+              <div className="relative">
+                <Building2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <select
+                  id="analytics_branch"
+                  value={branchId}
+                  onChange={(e) => handleBranchChange(e.target.value)}
+                  className="h-9 min-w-[205px] cursor-pointer appearance-none rounded-md border border-slate-200 bg-white pl-8 pr-8 text-xs font-medium text-slate-900 outline-none focus:border-slate-900"
+                >
+                  <option value="all">All Churches (Ministry-Wide)</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.branch_name || b.name} ({b.branch_code})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              </div>
+            </div>
+          )}
+
           <div className="space-y-1">
             <Label htmlFor="start_date" className="text-xs">
               Start Date
@@ -174,6 +251,7 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
               className="h-9 w-40"
             />
           </div>
+
           <div className="space-y-1">
             <Label htmlFor="end_date" className="text-xs">
               End Date
@@ -186,6 +264,7 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
               className="h-9 w-40"
             />
           </div>
+
           <Button
             type="submit"
             size="sm"
@@ -194,7 +273,8 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
             <Filter className="mr-1.5 h-3.5 w-3.5" />
             Apply Period
           </Button>
-          <div className="flex gap-1.5">
+
+          <div className="flex flex-wrap gap-1.5">
             <Button
               type="button"
               variant="outline"
@@ -237,7 +317,7 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
             Export Excel (.xlsx)
           </Button>
           <a
-            href={`/api/analytics/pdf?start=${data.startDate}&end=${data.endDate}`}
+            href={buildPdfUrl()}
             className={cn(
               buttonVariants({ size: "sm" }),
               "h-9 bg-slate-900 text-white hover:bg-slate-800"
@@ -250,8 +330,8 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
       </form>
 
       {/* Analytical Tabs */}
-      <Tabs defaultValue="financial" className="space-y-4">
-        <TabsList className="bg-white border border-slate-200 flex-wrap h-auto">
+      <Tabs defaultValue="financial" className="flex w-full flex-col space-y-4">
+        <TabsList className="h-auto w-fit flex-wrap border border-slate-200 bg-white">
           <TabsTrigger value="financial">Financial Reports</TabsTrigger>
           <TabsTrigger value="attendance">Attendance Reports</TabsTrigger>
           <TabsTrigger value="membership">Membership Reports</TabsTrigger>
@@ -259,9 +339,9 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
         </TabsList>
 
         {/* FINANCIAL TAB */}
-        <TabsContent value="financial" className="space-y-6">
+        <TabsContent value="financial" className="w-full min-w-0 space-y-6">
           <div className="grid gap-6 lg:grid-cols-2">
-            <Card className="border-slate-200 bg-white">
+            <Card className="min-w-0 border-slate-200 bg-white">
               <CardHeader>
                 <CardTitle className="text-base">
                   Period Financial Statement (LRD &amp; USD Separate)
@@ -339,7 +419,7 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
               </CardContent>
             </Card>
 
-            <Card className="border-slate-200 bg-white">
+            <Card className="min-w-0 border-slate-200 bg-white">
               <CardHeader>
                 <CardTitle className="text-base">
                   Monthly USD Income vs. Expenditure
@@ -384,7 +464,7 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
         </TabsContent>
 
         {/* ATTENDANCE TAB */}
-        <TabsContent value="attendance" className="space-y-6">
+        <TabsContent value="attendance" className="w-full min-w-0 space-y-6">
           <Card className="border-slate-200 bg-white">
             <CardHeader>
               <CardTitle className="text-base">
@@ -437,7 +517,7 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
                         <TableCell className="text-right font-bold">
                           {m.totalAttendance}
                         </TableCell>
-                        <TableCell className="text-right text-emerald-700 font-semibold">
+                        <TableCell className="text-right font-semibold text-emerald-700">
                           {m.avgAttendance}
                         </TableCell>
                         <TableCell className="text-right">
@@ -456,7 +536,7 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
         </TabsContent>
 
         {/* MEMBERSHIP TAB */}
-        <TabsContent value="membership">
+        <TabsContent value="membership" className="w-full min-w-0">
           <div className="grid gap-6 md:grid-cols-2">
             <Card className="border-slate-200 bg-white">
               <CardHeader>
@@ -510,7 +590,7 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
         </TabsContent>
 
         {/* PASTORAL & GENERAL TAB */}
-        <TabsContent value="pastoral" className="space-y-6">
+        <TabsContent value="pastoral" className="w-full min-w-0 space-y-6">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {[
               { label: "Baptisms", val: data.pastoral.baptisms },
@@ -521,7 +601,7 @@ export function AnalyticsHub({ data }: { data: AnalyticsBundle }) {
               { label: "Church Events Logged", val: data.general.eventsCount },
             ].map((item) => (
               <Card key={item.label} className="border-slate-200 bg-white">
-                <CardContent className="p-4 flex items-center justify-between">
+                <CardContent className="flex items-center justify-between p-4">
                   <span className="text-sm text-slate-600">{item.label}</span>
                   <span className="text-2xl font-bold text-slate-900">
                     {item.val}

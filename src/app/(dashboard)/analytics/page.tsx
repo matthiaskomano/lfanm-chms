@@ -254,7 +254,17 @@ export default async function AnalyticsPage({
 
       {/* Analytics Hub */}
       <div className="min-w-0">
-        <AnalyticsHub data={bundle} />
+        <AnalyticsHub
+          data={bundle}
+          branches={branches.map((b) => ({
+            id: b.id,
+            name: b.name,
+            branch_name: b.branch_name,
+            branch_code: b.branch_code,
+          }))}
+          selectedBranchId={effectiveChurchId ?? "all"}
+          isCentralAdmin={isCentralAdmin}
+        />
       </div>
     </div>
   );
