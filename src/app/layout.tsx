@@ -7,10 +7,26 @@ import "./globals.css";
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Life for All Nations Ministry — ChMS",
+  title: "LIFAN REPORTING APP",
   description:
-    "Church Management System for Life for All Nations Ministry – Word of Life Victory Center, Ganta, Liberia.",
+    "Reporting & Church Management System for Life for All Nations Ministry – Word of Life Victory Center, Ganta, Liberia.",
   manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/logo.png",
+    shortcut: "/logo.png",
+    apple: [
+      {
+        url: "/logo.png",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ],
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "LIFAN REPORTING APP",
+  },
 };
 
 export const viewport: Viewport = {
